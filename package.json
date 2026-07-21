@@ -1,0 +1,18 @@
+{
+  "name": "youtube-sampler",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "setup": "bash scripts/setup-deps.sh",
+    "fetch-binaries": "bash scripts/fetch-binaries.sh",
+    "fetch-binaries:win": "powershell -ExecutionPolicy Bypass -File scripts/fetch-binaries.ps1",
+    "build": "npm run fetch-binaries && npm run tauri build",
+    "build:macos": "bash scripts/build-macos.sh",
+    "build:windows": "powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
