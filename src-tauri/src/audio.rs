@@ -190,39 +190,111 @@ pub async fn split_segment(
     Ok(output.to_path_buf())
 }
 
+pub const OVERVIEW_PEAK_BUCKETS: usize = 8192;
+
 pub fn compute_peaks(wav_path: &Path, buckets: usize) -> Result<Vec<f32>, String> {
-    let reader = hound::WavReader::open(wav_path).map_err(|e| e.to_string())?;
-    let spec = reader.spec();
-    let samples: Result<Vec<i16>, _> = reader.into_samples().collect();
-    let samples = samples.map_err(|e| e.to_string())?;
+    let duration_ms = (probe_duration_wav(wav_path)? * 1000.0).round() as u64;
+    compute_peaks_max_range(wav_path, 0, duration_ms.max(1), buckets)
+}
 
-    if samples.is_empty() {
-        return Ok(vec![0.0; buckets.max(1)]);
+pub fn compute_peaks_minmax(wav_path: &Path, buckets: usize) -> Result<Vec<f32>, String> {
+    let duration_ms = (probe_duration_wav(wav_path)? * 1000.0).round() as u64;
+    compute_peaks_minmax_range(wav_path, 0, duration_ms.max(1), buckets)
+}
+
+fn compute_peaks_max_range(
+    wav_path: &Path,
+    start_ms: u64,
+    end_ms: u64,
+    buckets: usize,
+) -> Result<Vec<f32>, String> {
+    let mut reader = hound::WavReader::open(wav_path).map_err(|e| e.to_string())?;
+    let sample_rate = reader.spec().sample_rate as f64;
+    if sample_rate <= 0.0 {
+        return Err("invalid sample rate".into());
     }
 
-    let bucket_count = buckets.max(1);
-    let chunk = (samples.len() as f64 / bucket_count as f64).ceil() as usize;
+    let frame_count = reader.len();
+    let duration_ms = (frame_count as f64 / sample_rate * 1000.0).round() as u64;
+    let start_ms = start_ms.min(duration_ms);
+    let end_ms = end_ms.max(start_ms.saturating_add(1)).min(duration_ms);
+
+    let bucket_count = buckets.clamp(1, 8192);
+    let start_sample = (start_ms as f64 / 1000.0 * sample_rate).floor() as u32;
+    let end_sample = (end_ms as f64 / 1000.0 * sample_rate).ceil() as u32;
+    let total_samples = end_sample.saturating_sub(start_sample) as usize;
+
+    if total_samples == 0 {
+        return Ok(vec![0.0; bucket_count]);
+    }
+
+    reader.seek(start_sample).map_err(|e| e.to_string())?;
+
     let max_i16 = i16::MAX as f32;
+    let samples_per_bucket = total_samples as f64 / bucket_count as f64;
+    let mut peaks = vec![0.0f32; bucket_count];
 
-    let mut peaks = Vec::with_capacity(bucket_count);
-    for i in 0..bucket_count {
-        let start = i * chunk;
-        if start >= samples.len() {
-            peaks.push(0.0);
-            continue;
+    for (i, sample) in reader.samples::<i16>().take(total_samples).enumerate() {
+        let s = sample.map_err(|e| e.to_string())?;
+        let v = (s as f32 / max_i16).abs();
+        let bucket = ((i as f64 / samples_per_bucket).floor() as usize).min(bucket_count - 1);
+        if v > peaks[bucket] {
+            peaks[bucket] = v;
         }
-        let end = ((i + 1) * chunk).min(samples.len());
-        let mut peak = 0.0f32;
-        for &s in &samples[start..end] {
-            let v = (s as f32 / max_i16).abs();
-            if v > peak {
-                peak = v;
-            }
-        }
-        peaks.push(peak);
     }
-    let _ = spec;
+
     Ok(peaks)
+}
+
+fn compute_peaks_minmax_range(
+    wav_path: &Path,
+    start_ms: u64,
+    end_ms: u64,
+    buckets: usize,
+) -> Result<Vec<f32>, String> {
+    let mut reader = hound::WavReader::open(wav_path).map_err(|e| e.to_string())?;
+    let sample_rate = reader.spec().sample_rate as f64;
+    if sample_rate <= 0.0 {
+        return Err("invalid sample rate".into());
+    }
+
+    let frame_count = reader.len();
+    let duration_ms = (frame_count as f64 / sample_rate * 1000.0).round() as u64;
+    let start_ms = start_ms.min(duration_ms);
+    let end_ms = end_ms.max(start_ms.saturating_add(1)).min(duration_ms);
+
+    let bucket_count = buckets.clamp(1, 8192);
+    let start_sample = (start_ms as f64 / 1000.0 * sample_rate).floor() as u32;
+    let end_sample = (end_ms as f64 / 1000.0 * sample_rate).ceil() as u32;
+    let total_samples = end_sample.saturating_sub(start_sample) as usize;
+
+    if total_samples == 0 {
+        return Ok(vec![0.0; bucket_count * 2]);
+    }
+
+    reader.seek(start_sample).map_err(|e| e.to_string())?;
+
+    let max_i16 = i16::MAX as f32;
+    let samples_per_bucket = total_samples as f64 / bucket_count as f64;
+    let mut mins = vec![f32::MAX; bucket_count];
+    let mut maxs = vec![f32::MIN; bucket_count];
+
+    for (i, sample) in reader.samples::<i16>().take(total_samples).enumerate() {
+        let s = sample.map_err(|e| e.to_string())?;
+        let v = s as f32 / max_i16;
+        let bucket = ((i as f64 / samples_per_bucket).floor() as usize).min(bucket_count - 1);
+        mins[bucket] = mins[bucket].min(v);
+        maxs[bucket] = maxs[bucket].max(v);
+    }
+
+    let mut out = Vec::with_capacity(bucket_count * 2);
+    for i in 0..bucket_count {
+        let min = if mins[i] == f32::MAX { 0.0 } else { mins[i] };
+        let max = if maxs[i] == f32::MIN { 0.0 } else { maxs[i] };
+        out.push(min);
+        out.push(max);
+    }
+    Ok(out)
 }
 
 pub fn probe_duration_wav(wav_path: &Path) -> Result<f64, String> {

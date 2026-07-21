@@ -354,9 +354,42 @@ progress::-webkit-progress-value {
   margin: 0 -8px;
 }
 
-.overview-stage:not(.ready) .overview-canvas {
-  pointer-events: none;
+.overview-stage:not(.ready) .overview-waveform {
   cursor: wait;
+  pointer-events: none;
+}
+
+.overview-stage:not(.ready) .overview-preloader {
+  pointer-events: auto;
+}
+
+.overview-waveform {
+  width: 100%;
+  min-height: 120px;
+  background: #b8b8b8;
+  border-radius: 2px;
+  overflow: hidden;
+  scrollbar-width: none;
+  overscroll-behavior: none;
+}
+
+.overview-waveform,
+.overview-waveform * {
+  overscroll-behavior-x: none;
+}
+
+.overview-waveform::-webkit-scrollbar,
+.overview-waveform *::-webkit-scrollbar {
+  display: none;
+}
+
+.overview-stage.ready .overview-waveform {
+  cursor: grab;
+}
+
+.overview-waveform [part~="region"] {
+  font-size: 11px;
+  font-weight: bold;
 }
 
 .overview-preloader {
@@ -369,7 +402,7 @@ progress::-webkit-progress-value {
   background: rgba(184, 184, 184, 0.88);
   cursor: wait;
   user-select: none;
-  z-index: 1;
+  z-index: 10;
 }
 
 .overview-stage.ready .overview-preloader {
@@ -394,17 +427,6 @@ progress::-webkit-progress-value {
   to {
     transform: rotate(360deg);
   }
-}
-
-.overview-canvas {
-  width: 100%;
-  height: 120px;
-  display: block;
-  background: #b8b8b8;
-  cursor: crosshair;
-  user-select: none;
-  border-top: 1px solid #a8a8a8;
-  border-bottom: 1px solid #a8a8a8;
 }
 
 .waveform-canvas {

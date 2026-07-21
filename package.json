@@ -14,5 +14,8 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
+  },
+  "dependencies": {
+    "wavesurfer.js": "^7.12.11"
   }
 }

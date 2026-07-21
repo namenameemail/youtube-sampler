@@ -1,11 +1,6 @@
-import {
-  drawWaveform,
-  drawOverviewWaveform,
-  segmentAtPosition,
-  positionAtClientX,
-  WAVEFORM_COLOR,
-  WAVEFORM_PLAYING,
-} from "./waveform.js";
+import { drawWaveform, WAVEFORM_COLOR, WAVEFORM_PLAYING } from "./waveform.js";
+import { mergeRanges, subtractRanges } from "./range-utils.js";
+import * as overview from "./overview-wavesurfer.js";
 
 const tauri = window.__TAURI__;
 if (!tauri?.core?.invoke) {
@@ -39,6 +34,8 @@ const state = {
     title: "",
     sourcePath: "",
     videoId: "",
+    selection: { startMs: 0, endMs: 0 },
+    analyzedRanges: [],
   },
   segmentCards: new Map(),
   playToken: 0,
@@ -56,7 +53,7 @@ function pickResult(result, snake, camel) {
   return result[snake] ?? result[camel];
 }
 
-function applyDownloadResult(result) {
+async function applyDownloadResult(result) {
   if (!result) return;
   state.overview.title = pickResult(result, "title", "title") ?? state.overview.title;
   state.overview.videoId = pickResult(result, "video_id", "videoId") ?? state.overview.videoId;
@@ -66,19 +63,50 @@ function applyDownloadResult(result) {
   state.overview.durationMs =
     pickResult(result, "duration_ms", "durationMs") ?? state.overview.durationMs;
 
-  showOverview({
+  const segments = pickResult(result, "segments", "segments") ?? [];
+  const analyzedRanges = pickResult(result, "analyzed_ranges", "analyzedRanges") ?? [];
+  const analysisCached = pickResult(result, "analysis_cached", "analysisCached") ?? false;
+  const samplesOutputDir = pickResult(result, "samples_output_dir", "samplesOutputDir") ?? "";
+
+  state.overview.segments = segments;
+  state.overview.analyzedRanges = analysisCached ? analyzedRanges : [];
+
+  await showOverview({
     title: state.overview.title,
     source_path: state.overview.sourcePath,
     peaks: state.overview.peaks,
     duration_ms: state.overview.durationMs,
-    segments: [],
+    segments,
+    analyzed_ranges: state.overview.analyzedRanges,
+    reset_ranges: !analysisCached,
   });
+
+  if (segments.length > 0) {
+    await restoreSegmentResults(segments, samplesOutputDir);
+  }
 }
 
-function finishDownload(result, cached) {
-  applyDownloadResult(result);
+async function restoreSegmentResults(segments, samplesOutputDir) {
+  state.segmentCards.clear();
+  $("segments-grid").innerHTML = "";
+  $("results-title").textContent = "Сэмплы";
+  $("results-count").textContent = `Найдено сэмплов: ${segments.length}${
+    samplesOutputDir ? ` → ${samplesOutputDir}` : ""
+  }`;
+  $("results-section").classList.remove("hidden");
+  await renderSegmentCards(segments);
+}
+
+async function finishDownload(result, cached) {
+  await applyDownloadResult(result);
   const fromCache = cached ?? pickResult(result, "download_cached", "downloadCached");
-  const hint = fromCache ? " · из Downloads" : "";
+  const sourceCached = pickResult(result, "source_cached", "sourceCached");
+  const analysisCached = pickResult(result, "analysis_cached", "analysisCached");
+  const hints = [];
+  if (fromCache) hints.push("аудио из Downloads");
+  if (sourceCached) hints.push("WAV из кэша");
+  if (analysisCached) hints.push("анализ из кэша");
+  const hint = hints.length ? ` · ${hints.join(", ")}` : "";
   setProgress(`Скачано${hint}`, 100);
   state.downloadPending = false;
   setBusy(false);
@@ -106,19 +134,6 @@ function updateModePanels() {
   const mode = getMode();
   $("params-silence").classList.toggle("hidden", mode !== "silence");
   $("params-onset").classList.toggle("hidden", mode !== "onset");
-  if (state.overview.peaks?.length) redrawOverview();
-}
-
-function overviewDrawOptions() {
-  const opts = {
-    activeIndex: state.playingIndex,
-    playheadMs: state.playheadMs,
-    height: 120,
-  };
-  if (getMode() === "silence") {
-    opts.silenceDb = parseFloat($("silence-db").value);
-  }
-  return opts;
 }
 
 function bindRange(id, valId, fmt, onInput) {
@@ -211,8 +226,7 @@ function appendJobLog(message) {
 }
 
 function downloadAuthPayload() {
-  const auth = { use_browser_auth: state.youtubeLoggedIn };
-  return auth;
+  return { use_browser_auth: state.youtubeLoggedIn };
 }
 
 async function refreshLog() {
@@ -224,26 +238,39 @@ async function refreshLog() {
   }
 }
 
-function redrawOverview() {
-  const canvas = $("overview-canvas");
-  drawOverviewWaveform(
-    canvas,
-    state.overview.peaks,
-    state.overview.durationMs,
-    state.overview.segments,
-    overviewDrawOptions(),
-  );
+function updateOverviewHint() {
+  const hasSegments = state.overview.segments.length > 0;
+  const sel = state.overview.selection;
+  $("overview-hint").textContent = hasSegments
+    ? `Найдено сэмплов: ${state.overview.segments.length} · выделение ${formatTime(sel.startMs)}–${formatTime(sel.endMs)} · Shift+удержание — прослушивание`
+    : "Колёсико — зум, перетаскивание — пан · жёлтая область — анализ · Shift+удержание — прослушивание";
+}
+
+function refreshOverview() {
+  if (!overview.isReady()) return;
+  overview.setAnalyzedRanges(state.overview.analyzedRanges);
+  overview.setSegments(state.overview.segments, state.playingIndex);
+  if (state.playheadMs != null) {
+    overview.setPlayheadMs(state.playheadMs);
+  }
 }
 
 function setPlaybackReady(ready) {
   state.playbackReady = ready;
   $("overview-stage")?.classList.toggle("ready", ready);
+  overview.setInteractionAllowed(ready);
+}
+
+function setOverviewPreloaderText(text) {
+  const el = $("overview-preloader-text");
+  if (el) el.textContent = text;
 }
 
 async function preloadPlayback(path) {
   if (!path) return;
   const token = ++preloadToken;
   setPlaybackReady(false);
+  setOverviewPreloaderText("Подготовка воспроизведения…");
   try {
     await invoke("playback_preload", { path });
     if (token !== preloadToken) return;
@@ -252,15 +279,24 @@ async function preloadPlayback(path) {
     if (token !== preloadToken) return;
     showError(String(e));
     setPlaybackReady(false);
+    setOverviewPreloaderText("Ошибка подготовки");
   }
 }
 
-function showOverview(payload) {
+async function showOverview(payload) {
+  setPlaybackReady(false);
+  setOverviewPreloaderText("Построение вейвформы…");
   state.overview.peaks = payload.peaks ?? state.overview.peaks;
   state.overview.durationMs = payload.duration_ms ?? state.overview.durationMs;
   state.overview.segments = payload.segments ?? state.overview.segments;
   if (payload.title) state.overview.title = payload.title;
   if (payload.source_path) state.overview.sourcePath = payload.source_path;
+
+  if (payload.reset_ranges) {
+    state.overview.analyzedRanges = [];
+  } else if (payload.analyzed_ranges) {
+    state.overview.analyzedRanges = payload.analyzed_ranges;
+  }
 
   $("source-waveform-wrap").classList.remove("hidden");
   $("waveform-title").textContent = state.overview.title || "Аудио";
@@ -268,37 +304,42 @@ function showOverview(payload) {
     ? `Длительность: ${formatTime(state.overview.durationMs)}`
     : "";
 
-  const hasSegments = state.overview.segments.length > 0;
-  $("overview-hint").textContent = hasSegments
-    ? `Найдено сэмплов: ${state.overview.segments.length} — удерживайте для прослушивания`
-    : "Удерживайте кнопку мыши на вейвформе — воспроизведение с этой точки";
+  const sourcePath = state.overview.sourcePath;
+  const preloadPromise = sourcePath ? preloadPlayback(sourcePath) : null;
 
-  redrawOverview();
+  if (state.overview.peaks?.length && state.overview.durationMs) {
+    await overview.loadOverview(state.overview.peaks, state.overview.durationMs);
+    state.overview.selection = overview.getSelection();
+    overview.setAnalyzedRanges(state.overview.analyzedRanges);
+  }
+
+  updateOverviewHint();
+  refreshOverview();
   setBusy(state.busy);
-  if (state.overview.sourcePath) {
-    preloadPlayback(state.overview.sourcePath);
+
+  if (preloadPromise) {
+    await preloadPromise;
   } else {
     setPlaybackReady(false);
   }
-}
-
-function clearPlayhead() {
-  state.playheadMs = null;
-  redrawOverview();
 }
 
 function stopNativePlayback() {
   invoke("playback_stop").catch(() => {});
 }
 
+function clearPlayhead() {
+  state.playheadMs = null;
+  overview.clearPlaybackMarkers();
+}
+
 function stopOverviewScrub(resetPlayhead = true) {
   state.scrubToken++;
   state.overviewHolding = false;
   stopNativePlayback();
+  overview.clearPlaybackMarkers();
   if (resetPlayhead) {
-    clearPlayhead();
-  } else {
-    redrawOverview();
+    state.playheadMs = null;
   }
 }
 
@@ -311,7 +352,7 @@ function clearPlayingHighlight() {
     }
   }
   state.playingIndex = null;
-  redrawOverview();
+  refreshOverview();
 }
 
 function startSampleHold(seg) {
@@ -332,7 +373,7 @@ function startSampleHold(seg) {
     card.el.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
-  redrawOverview();
+  refreshOverview();
 
   invoke("playback_start", { path: seg.file_path, startMs: 0 }).catch((e) => {
     if (token !== state.playToken) return;
@@ -349,14 +390,8 @@ function stopSampleHold() {
   clearPlayingHighlight();
 }
 
-async function startHoldScrub(clientX) {
+function startHoldScrub(startMs) {
   if (!state.playbackReady || !state.overview.durationMs || !state.overview.sourcePath) return;
-
-  const startMs = positionAtClientX(
-    $("overview-canvas"),
-    state.overview.durationMs,
-    clientX,
-  );
   if (startMs >= state.overview.durationMs - 20) return;
 
   stopOverviewScrub(false);
@@ -368,76 +403,50 @@ async function startHoldScrub(clientX) {
   state.overviewHolding = true;
   state.playbackPlayheadBase = 0;
   state.playheadMs = startMs;
-  redrawOverview();
+  overview.setScrubStartMs(startMs);
+  overview.setPlayheadMs(startMs);
 
-  try {
-    await invoke("playback_start", {
-      path: state.overview.sourcePath,
-      startMs,
-    });
-    if (token !== state.scrubToken) {
-      stopNativePlayback();
-    }
-  } catch (e) {
+  invoke("playback_start", {
+    path: state.overview.sourcePath,
+    startMs,
+  }).catch((e) => {
+    if (token !== state.scrubToken) return;
     state.overviewHolding = false;
     showError(String(e));
     clearPlayhead();
-  }
+  });
 }
 
-function onOverviewMouseDown(e) {
-  if (e.button !== 0 || !state.playbackReady) return;
-  const canvas = $("overview-canvas");
-  const seg = segmentAtPosition(
-    canvas,
-    state.overview.segments,
-    state.overview.durationMs,
-    e.clientX,
-  );
-  if (seg) {
-    e.preventDefault();
-    startSampleHold(seg);
-    return;
-  }
-  e.preventDefault();
-  startHoldScrub(e.clientX);
-}
-
-function onGlobalMouseUp(e) {
-  if (e.button !== 0) return;
-  if (state.sampleHolding) {
-    stopSampleHold();
-    return;
-  }
-  if (state.overviewHolding) {
-    stopOverviewScrub(false);
-  }
-}
-
-function renderSegments(result) {
+async function renderSegments(result, { incremental = false, prevCount = 0 } = {}) {
   state.overview.peaks = result.source_peaks ?? state.overview.peaks;
   state.overview.durationMs = result.duration_ms ?? state.overview.durationMs;
   state.overview.segments = result.segments ?? [];
   state.overview.title = result.title ?? state.overview.title;
   state.overview.sourcePath = result.source_path ?? state.overview.sourcePath;
   state.overview.videoId = result.video_id ?? state.overview.videoId;
-  state.segmentCards.clear();
 
-  showOverview({
+  await showOverview({
     peaks: state.overview.peaks,
     duration_ms: state.overview.durationMs,
     segments: state.overview.segments,
     title: state.overview.title,
     source_path: state.overview.sourcePath,
+    analyzed_ranges: state.overview.analyzedRanges,
   });
 
   const grid = $("segments-grid");
-  grid.innerHTML = "";
+  if (!incremental) {
+    state.segmentCards.clear();
+    grid.innerHTML = "";
+  }
+
   $("results-title").textContent = "Сэмплы";
   $("results-count").textContent = `Найдено сэмплов: ${result.segments.length}${
     result.samples_output_dir ? ` → ${result.samples_output_dir}` : ""
   }`;
   $("results-section").classList.remove("hidden");
+
+  return incremental ? (result.segments ?? []).slice(prevCount) : (result.segments ?? []);
 }
 
 function appendSegmentCard(seg) {
@@ -503,12 +512,16 @@ async function runDownload() {
   setProgress("Запуск…", 0);
   preloadToken++;
   setPlaybackReady(false);
+  setOverviewPreloaderText("Подготовка…");
   stopNativePlayback();
   stopOverviewScrub();
+  overview.destroyOverview();
+  overview.initOverview($("overview-waveform"));
   state.playToken++;
   state.playingIndex = null;
   state.segmentCards.clear();
   state.overview.segments = [];
+  state.overview.analyzedRanges = [];
   $("results-section").classList.add("hidden");
 
   invoke("download_youtube_audio", {
@@ -544,6 +557,13 @@ async function runAnalyze() {
     return;
   }
 
+  state.overview.selection = overview.getSelection();
+  const toAnalyze = subtractRanges(state.overview.selection, state.overview.analyzedRanges);
+  if (toAnalyze.length === 0) {
+    showError("Выделенная область уже проанализирована");
+    return;
+  }
+
   showError("");
   setBusy(true);
   setProgress("Анализ…", 0);
@@ -552,6 +572,9 @@ async function runAnalyze() {
   state.playToken++;
   state.playingIndex = null;
 
+  const prevCount = state.overview.segments.length;
+  const incremental = prevCount > 0;
+
   try {
     const result = await invoke("analyze_youtube_audio", {
       url,
@@ -559,9 +582,21 @@ async function runAnalyze() {
       sourcePath: state.overview.sourcePath,
       samplesDir: samplesDir,
       detection: getDetectionParams(),
+      analyzeRanges: toAnalyze,
+      existingSegments: state.overview.segments,
     });
-    renderSegments(result);
-    await renderSegmentCards(result.segments ?? []);
+
+    state.overview.analyzedRanges = mergeRanges([
+      ...state.overview.analyzedRanges,
+      ...toAnalyze,
+    ]);
+
+    const newSegments = await renderSegments(result, { incremental, prevCount });
+    if (result.analyzed_ranges?.length) {
+      state.overview.analyzedRanges = result.analyzed_ranges;
+      overview.setAnalyzedRanges(state.overview.analyzedRanges);
+    }
+    await renderSegmentCards(newSegments);
     setProgress("Готово", 100);
   } catch (e) {
     showError(String(e));
@@ -605,12 +640,20 @@ function setupTitlebar() {
 }
 
 async function init() {
+  overview.initOverview($("overview-waveform"));
+  overview.onShiftScrub((startMs) => startHoldScrub(startMs));
+  overview.onSegmentHold((seg) => startSampleHold(seg));
+  overview.onSelectionChange((sel) => {
+    state.overview.selection = sel;
+    updateOverviewHint();
+  });
+
   await listen("playback-tick", ({ payload }) => {
     const ms = payload?.ms ?? payload;
     if (typeof ms !== "number") return;
     if (!state.overviewHolding && !state.sampleHolding) return;
     state.playheadMs = state.playbackPlayheadBase + ms;
-    redrawOverview();
+    overview.setPlayheadMs(state.playheadMs);
   });
 
   await listen("playback-ended", () => {
@@ -623,10 +666,10 @@ async function init() {
     }
   });
 
-  await listen("download-done", ({ payload }) => {
+  await listen("download-done", async ({ payload }) => {
     uiLog("event download-done");
     if (!state.downloadPending) return;
-    finishDownload(payload);
+    await finishDownload(payload);
     setTimeout(() => refreshLog().catch(() => {}), 0);
   });
 
@@ -656,9 +699,7 @@ async function init() {
     if (payload.message) appendJobLog(payload.message);
   });
 
-  bindRange("silence-db", "silence-db-val", (v) => `${v} dB`, () => {
-    if (state.overview.peaks?.length) redrawOverview();
-  });
+  bindRange("silence-db", "silence-db-val", (v) => `${v} dB`);
   bindRange("silence-gap", "silence-gap-val", (v) => `${v} с`);
   bindRange("silence-min-dur", "silence-min-dur-val", (v) => `${v} с`);
   bindRange("onset-sensitivity", "onset-sensitivity-val", (v) => v);
@@ -677,6 +718,11 @@ async function init() {
   });
 
   $("btn-download").addEventListener("click", runDownload);
+  $("video-url").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    runDownload();
+  });
   $("btn-analyze").addEventListener("click", runAnalyze);
   $("btn-cancel").addEventListener("click", () => invoke("cancel_job"));
   $("btn-youtube-login").addEventListener("click", youtubeLogin);
@@ -685,20 +731,21 @@ async function init() {
     window.__TAURI__?.window?.getCurrentWindow()?.close();
   });
 
-  const overviewCanvas = $("overview-canvas");
-  overviewCanvas.addEventListener("mousedown", onOverviewMouseDown);
-  overviewCanvas.addEventListener("mouseleave", () => {
+  window.addEventListener("mouseup", (e) => {
+    if (e.button !== 0) return;
+    if (state.sampleHolding) {
+      stopSampleHold();
+      return;
+    }
     if (state.overviewHolding) {
       stopOverviewScrub(false);
     }
   });
-  window.addEventListener("mouseup", onGlobalMouseUp);
 
   let resizeTimer;
   window.addEventListener("resize", () => {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
-      redrawOverview();
       for (const [, card] of state.segmentCards) {
         drawWaveform(card.canvas, card.peaks, {
           color: card.el.classList.contains("playing") ? WAVEFORM_PLAYING : WAVEFORM_COLOR,

@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hound::{WavReader, WavSpec};
-use rodio::{buffer::SamplesBuffer, OutputStream, OutputStreamHandle, Sink};
+use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
 use tauri::{AppHandle, Emitter};
 
 enum PlaybackCommand {
@@ -79,8 +79,52 @@ struct AudioThreadState {
 
 struct PlaybackSession {
     playing: Arc<AtomicBool>,
-    tick: thread::JoinHandle<()>,
     sink: Arc<Mutex<Sink>>,
+}
+
+struct OffsetSamples {
+    samples: Arc<Vec<i16>>,
+    pos: usize,
+    channels: u16,
+    sample_rate: u32,
+}
+
+impl Iterator for OffsetSamples {
+    type Item = i16;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.pos >= self.samples.len() {
+            return None;
+        }
+        let sample = self.samples[self.pos];
+        self.pos += 1;
+        Some(sample)
+    }
+}
+
+impl Source for OffsetSamples {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        let remaining = self.samples.len().saturating_sub(self.pos);
+        if remaining == 0 || self.channels == 0 || self.sample_rate == 0 {
+            return Some(Duration::ZERO);
+        }
+        let frames = remaining / self.channels as usize;
+        Some(Duration::from_secs_f64(
+            frames as f64 / self.sample_rate as f64,
+        ))
+    }
 }
 
 fn run_audio_thread(rx: mpsc::Receiver<PlaybackCommand>) {
@@ -112,14 +156,17 @@ fn run_audio_thread(rx: mpsc::Receiver<PlaybackCommand>) {
     }
 }
 
-fn load_cache(cache: &mut Option<SourceCache>, path: &Path) -> Result<(WavSpec, Arc<Vec<i16>>), String> {
+fn load_cache(
+    cache: &mut Option<SourceCache>,
+    path: &Path,
+) -> Result<(WavSpec, Arc<Vec<i16>>), String> {
     if let Some(entry) = cache {
         if entry.path == path {
             return Ok((entry.spec, Arc::clone(&entry.samples)));
         }
     }
 
-    let mut reader = WavReader::open(path).map_err(|e| e.to_string())?;
+    let reader = WavReader::open(path).map_err(|e| e.to_string())?;
     let spec = reader.spec();
     let samples: Result<Vec<i16>, _> = reader.into_samples().collect();
     let samples = Arc::new(samples.map_err(|e| e.to_string())?);
@@ -138,8 +185,7 @@ fn stop_session(session: &mut Option<PlaybackSession>) {
     active.playing.store(false, Ordering::SeqCst);
     if let Ok(sink) = active.sink.lock() {
         sink.stop();
-    }
-    let _ = active.tick.join();
+    };
 }
 
 fn start_session(
@@ -152,17 +198,21 @@ fn start_session(
     let (spec, samples) = load_cache(cache, &path)?;
     let sample_idx = (start_ms as u128 * spec.sample_rate as u128 / 1000)
         .min(samples.len() as u128) as usize;
-    let chunk = samples[sample_idx..].to_vec();
 
     let sink = Sink::try_new(handle).map_err(|e| e.to_string())?;
-    sink.append(SamplesBuffer::new(spec.channels, spec.sample_rate, chunk));
+    sink.append(OffsetSamples {
+        samples: Arc::clone(&samples),
+        pos: sample_idx,
+        channels: spec.channels,
+        sample_rate: spec.sample_rate,
+    });
 
     let sink = Arc::new(Mutex::new(sink));
     let playing = Arc::new(AtomicBool::new(true));
     let playing_tick = Arc::clone(&playing);
     let sink_tick = Arc::clone(&sink);
     let started_at = Instant::now();
-    let tick = thread::spawn(move || {
+    thread::spawn(move || {
         loop {
             thread::sleep(Duration::from_millis(50));
             if !playing_tick.load(Ordering::SeqCst) {
@@ -178,9 +228,5 @@ fn start_session(
         }
     });
 
-    Ok(PlaybackSession {
-        playing,
-        tick,
-        sink,
-    })
+    Ok(PlaybackSession { playing, sink })
 }

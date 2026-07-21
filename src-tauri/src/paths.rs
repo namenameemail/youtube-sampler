@@ -29,6 +29,14 @@ pub fn extract_video_id(url: &str) -> Option<String> {
         .map(|m| m.as_str().to_string())
 }
 
+pub fn source_wav_path(downloads_dir: &Path, video_id: &str) -> PathBuf {
+    downloads_dir.join(format!("{video_id}.source.wav"))
+}
+
+pub fn analysis_cache_path(downloads_dir: &Path, video_id: &str) -> PathBuf {
+    downloads_dir.join(format!("{video_id}.analysis.json"))
+}
+
 pub fn find_existing_download(dir: &Path, video_id: &str) -> Option<PathBuf> {
     for ext in ["m4a", "mp3", "opus", "aac", "webm", "mkv", "mp4", "wav"] {
         let path = dir.join(format!("{video_id}.{ext}"));

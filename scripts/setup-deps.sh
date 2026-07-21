@@ -77,14 +77,37 @@ ensure_node() {
   exit 1
 }
 
+ensure_vendor_wavesurfer() {
+  local dest="src/vendor/wavesurfer"
+  local plugins="$dest/plugins"
+  if [[ -f "$dest/wavesurfer.esm.js" && -f "$plugins/regions.esm.js" ]]; then
+    log_skip "wavesurfer vendor"
+    return
+  fi
+  if [[ ! -d node_modules/wavesurfer.js/dist ]]; then
+    log_need "npm install (wavesurfer.js)"
+    npm install
+  fi
+  log_need "vendor wavesurfer.js"
+  mkdir -p "$plugins"
+  cp node_modules/wavesurfer.js/dist/wavesurfer.esm.js "$dest/"
+  cp node_modules/wavesurfer.js/dist/plugins/regions.esm.js \
+     node_modules/wavesurfer.js/dist/plugins/hover.esm.js \
+     node_modules/wavesurfer.js/dist/plugins/zoom.esm.js \
+     "$plugins/"
+  log_ok "wavesurfer vendor"
+}
+
 ensure_npm_deps() {
-  if [[ -d node_modules/@tauri-apps/cli ]]; then
+  if [[ -d node_modules/@tauri-apps/cli && -d node_modules/wavesurfer.js ]]; then
     log_skip "npm dependencies"
+    ensure_vendor_wavesurfer
     return
   fi
   log_need "npm install"
   npm install
   log_ok "npm dependencies"
+  ensure_vendor_wavesurfer
 }
 
 ensure_sidecars() {
