@@ -5,7 +5,7 @@
 | # | Файл | Зависит от |
 |---|------|------------|
 | 01 | [01-scaffold.md](done/01-scaffold.md) | — |
-| 02 | [02-preload-ipc.md](02-preload-ipc.md) | 01 |
+| 02 | [02-preload-ipc.md](done/02-preload-ipc.md) | 01 |
 | 03 | [03-settings-dialogs.md](03-settings-dialogs.md) | 02 |
 | 04 | [04-wizard-ui.md](04-wizard-ui.md) | 03 |
 | 05 | [05-download.md](05-download.md) | 04 |
