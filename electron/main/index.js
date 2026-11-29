@@ -5,6 +5,7 @@ import { checkSidecars } from "./binaries.js";
 import { cancelJob, startDownload } from "./download.js";
 import { startYoutubeLogin } from "./login.js";
 import { logPath, tailLog } from "./log.js";
+import { computeSourcePeaks } from "./peaks.js";
 import { folderFromDialog, getDownloadsDir, loadSettings, saveSettings } from "./settings.js";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -16,6 +17,10 @@ ipcMain.handle("check_sidecars", () => checkSidecars());
 ipcMain.handle("get_sampler_log_path", () => logPath());
 
 ipcMain.handle("get_sampler_log_tail", (_event, lines) => tailLog(Number(lines) || 120));
+
+ipcMain.handle("compute_source_peaks", (_event, payload = {}) =>
+  computeSourcePeaks(payload.path, payload.buckets),
+);
 
 ipcMain.handle("download_youtube_audio", (event, payload) => {
   startDownload(event.sender, payload);

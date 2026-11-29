@@ -9,6 +9,7 @@
     "tauri": "tauri",
     "setup": "bash scripts/setup-deps.sh",
     "fetch-binaries": "bash scripts/fetch-binaries.sh",
+    "rebuild:native": "npm_config_runtime=electron npm_config_target=$(node -p \"require('electron/package.json').version\") npm_config_arch=$(node -p process.arch) npm_config_target_arch=$(node -p process.arch) npm_config_disturl=https://electronjs.org/headers node-gyp rebuild --directory electron/native",
     "fetch-binaries:win": "powershell -ExecutionPolicy Bypass -File scripts/fetch-binaries.ps1",
     "build": "npm run fetch-binaries && npm run tauri build",
     "build:macos": "bash scripts/build-macos.sh",
@@ -19,6 +20,8 @@
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
     "electron": "^45.5.0",
+    "node-addon-api": "^8.9.2",
+    "node-gyp": "^12.4.0",
     "vite": "^8.4.0",
     "wait-on": "^9.5.1"
   },

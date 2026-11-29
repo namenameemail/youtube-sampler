@@ -6,4 +6,5 @@ dist
 .idea
 .DS_Store
 src-tauri/binaries/
+electron/native/build/
 build-logs/
