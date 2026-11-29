@@ -9,7 +9,7 @@
 | 03 | [03-settings-dialogs.md](done/03-settings-dialogs.md) | 02 |
 | 04 | [04-wizard-ui.md](done/04-wizard-ui.md) | 03 |
 | 05 | [05-download.md](done/05-download.md) | 04 |
-| 06 | [06-wav-cache.md](06-wav-cache.md) | 05 |
+| 06 | [06-wav-cache.md](done/06-wav-cache.md) | 05 |
 | 07 | [07-native-peaks.md](07-native-peaks.md) | 02 |
 | 08 | [08-wavesurfer.md](08-wavesurfer.md) | 06, 07 |
 | 09 | [09-analyze.md](09-analyze.md) | 06, 07 |

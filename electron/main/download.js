@@ -4,6 +4,7 @@ import path from "node:path";
 import { jsRuntimeArgs, sidecarPath } from "./binaries.js";
 import { cookiesPath, logPath, writeLog } from "./log.js";
 import { getDownloadsDir } from "./settings.js";
+import { readAnalysis, sourceWavPath, wavDurationMs, wavStale, writeAnalysis } from "./wav.js";
 
 const exts = ["m4a", "mp3", "opus", "aac", "webm", "mkv", "mp4", "wav"];
 const idRe = /(?:[?&]v=|youtu\.be\/|\/shorts\/|\/embed\/|\/live\/)([A-Za-z0-9_-]{6,})/;
@@ -78,23 +79,24 @@ export function startDownload(sender, payload = {}) {
     return;
   }
 
-  const ytdlp = sidecarPath("yt-dlp");
-  if (!ytdlp) {
-    send(sender, "download-error", "yt-dlp не найден — запустите npm run fetch-binaries");
+  const dir = getDownloadsDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const wav = sourceWavPath(dir, videoId);
+  const audio = existingDownload(dir, videoId);
+  if (fs.existsSync(wav) && !wavStale(audio, wav)) {
+    writeLog(`[download] wav cache hit ${wav}`);
+    emitReady(sender, gen, { url, videoId, dir, wav, downloadCached: true });
     return;
   }
 
-  const dir = getDownloadsDir();
-  fs.mkdirSync(dir, { recursive: true });
-  const cached = existingDownload(dir, videoId);
-  if (cached) {
-    emitProgress(sender, `Аудио уже в загрузках (${videoId})`, 100);
-    send(sender, "download-done", {
-      title: videoId,
-      video_id: videoId,
-      source_path: cached,
-      download_cached: true,
-    });
+  if (audio) {
+    writeLog(`[download] audio cache hit ${audio}`);
+    void convertAndFinish(sender, gen, { url, videoId, dir, audio, downloadCached: true, title: videoId });
+    return;
+  }
+
+  if (!sidecarPath("yt-dlp")) {
+    send(sender, "download-error", "yt-dlp не найден — запустите npm run fetch-binaries");
     return;
   }
 
@@ -105,6 +107,10 @@ export function startDownload(sender, payload = {}) {
     "--newline",
     "--progress",
     "--no-playlist",
+    "--no-simulate",
+    "--print-to-file",
+    "after_move:title",
+    path.join(dir, `.${videoId}.title.txt`),
     "--extract-audio",
     "--audio-format",
     "m4a",
@@ -115,7 +121,7 @@ export function startDownload(sender, payload = {}) {
 
   emitProgress(sender, "Скачивание…", 5);
   send(sender, "job-stage", { context: "download", message: "Скачивание файла" });
-  const proc = spawn(ytdlp, args);
+  const proc = spawn(sidecarPath("yt-dlp"), args);
   child = proc;
   let stderr = "";
 
@@ -141,6 +147,7 @@ export function startDownload(sender, payload = {}) {
 
   proc.on("close", (code) => {
     if (child === proc) child = null;
+    const title = readPrintedTitle(dir, videoId);
     if (gen !== generation) return;
     if (code !== 0) {
       const tail = stderr.trim().split("\n").slice(-8).join("\n");
@@ -155,12 +162,88 @@ export function startDownload(sender, payload = {}) {
       send(sender, "download-error", `файл ${videoId} не найден после скачивания`);
       return;
     }
-    emitProgress(sender, "Скачивание завершено", 100);
-    send(sender, "download-done", {
-      title: videoId,
-      video_id: videoId,
-      source_path: file,
-      download_cached: false,
+    void convertAndFinish(sender, gen, { url, videoId, dir, audio: file, downloadCached: false, title });
+  });
+}
+
+function readPrintedTitle(dir, videoId) {
+  const file = path.join(dir, `.${videoId}.title.txt`);
+  try {
+    const title = fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean).at(-1);
+    return title || videoId;
+  } catch {
+    return videoId;
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
+}
+
+function emitReady(sender, gen, { url, videoId, dir, wav, downloadCached, title }) {
+  if (gen !== generation) return;
+  let durationMs = 0;
+  try {
+    durationMs = wavDurationMs(wav);
+  } catch (err) {
+    send(sender, "download-error", String(err.message || err));
+    return;
+  }
+  const cached = readAnalysis(dir, videoId);
+  const resolvedTitle = title && title !== videoId ? title : cached?.title || videoId;
+  writeAnalysis({ dir, videoId, url, title: resolvedTitle, wav, durationMs });
+  emitProgress(sender, "Скачивание завершено", 100);
+  send(sender, "download-done", {
+    title: resolvedTitle,
+    video_id: videoId,
+    source_path: wav,
+    duration_ms: durationMs,
+    download_cached: downloadCached,
+  });
+}
+
+function convertAndFinish(sender, gen, { url, videoId, dir, audio, downloadCached, title }) {
+  if (gen !== generation) return;
+  const ffmpeg = sidecarPath("ffmpeg");
+  if (!ffmpeg) {
+    send(sender, "download-error", "ffmpeg не найден — запустите npm run fetch-binaries");
+    return Promise.resolve();
+  }
+  const wav = sourceWavPath(dir, videoId);
+  emitProgress(sender, "Конвертация в WAV…", 88);
+  send(sender, "job-stage", { context: "download", message: "Конвертация в WAV" });
+  return new Promise((resolve) => {
+    const proc = spawn(ffmpeg, [
+      "-y",
+      "-loglevel",
+      "error",
+      "-i",
+      audio,
+      "-ac",
+      "1",
+      "-ar",
+      "44100",
+      "-sample_fmt",
+      "s16",
+      wav,
+    ]);
+    child = proc;
+    let err = "";
+    proc.stderr.on("data", (buf) => {
+      err = (err + buf.toString()).slice(-2000);
+    });
+    proc.on("close", (code) => {
+      if (child === proc) child = null;
+      if (gen !== generation) {
+        resolve();
+        return;
+      }
+      if (code !== 0) {
+        fs.rmSync(wav, { force: true });
+        send(sender, "download-error", err.trim() || `ffmpeg завершился с кодом ${code}`);
+        resolve();
+        return;
+      }
+      emitReady(sender, gen, { url, videoId, dir, wav, downloadCached, title });
+      resolve();
     });
   });
 }

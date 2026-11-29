@@ -174,6 +174,7 @@ function Workspace({ result }) {
         <>
           <p className="hint">{result.title}</p>
           <p className="hint">{result.source_path}</p>
+          <p className="hint">{result.duration_ms} мс</p>
         </>
       )}
       <LogDetails />
