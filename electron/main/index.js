@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { analyzeAudio } from "./analyze.js";
 import { checkSidecars } from "./binaries.js";
 import { cancelJob, startDownload } from "./download.js";
 import { startYoutubeLogin } from "./login.js";
@@ -21,6 +22,8 @@ ipcMain.handle("get_sampler_log_tail", (_event, lines) => tailLog(Number(lines) 
 ipcMain.handle("compute_source_peaks", (_event, payload = {}) =>
   computeSourcePeaks(payload.path, payload.buckets),
 );
+
+ipcMain.handle("analyze_youtube_audio", (event, payload) => analyzeAudio(event.sender, payload));
 
 ipcMain.handle("download_youtube_audio", (event, payload) => {
   startDownload(event.sender, payload);

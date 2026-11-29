@@ -64,7 +64,7 @@ export function readAnalysis(dir, videoId) {
   }
 }
 
-export function writeAnalysis({ dir, videoId, url, title, wav, durationMs }) {
+export function writeAnalysis({ dir, videoId, url, title, wav, durationMs, analyzedRanges }) {
   const prev = readAnalysis(dir, videoId);
   const cache = {
     version: 2,
@@ -73,7 +73,7 @@ export function writeAnalysis({ dir, videoId, url, title, wav, durationMs }) {
     title: title || prev?.title || videoId,
     samples_dir: prev?.samples_dir || "",
     samples_output_dir: prev?.samples_output_dir || "",
-    analyzed_ranges: prev?.analyzed_ranges || [],
+    analyzed_ranges: analyzedRanges || prev?.analyzed_ranges || [],
     detection: prev?.detection || detection,
     segments: prev?.segments || [],
     source_wav_path: wav,

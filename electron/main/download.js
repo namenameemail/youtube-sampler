@@ -62,6 +62,18 @@ export function cancelJob() {
   child = null;
 }
 
+export function jobGeneration() {
+  return generation;
+}
+
+export function bindChild(proc) {
+  child = proc;
+}
+
+export function isCurrentJob(gen) {
+  return gen === generation;
+}
+
 export function startDownload(sender, payload = {}) {
   if (child) {
     child.kill("SIGTERM");

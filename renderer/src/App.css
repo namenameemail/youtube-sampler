@@ -205,6 +205,41 @@ main {
   }
 }
 
+.detect-mode {
+  margin: 12px 0 8px;
+  border: 1px solid #a8a8a8;
+  padding: 8px;
+}
+
+.detect-mode legend {
+  font-size: 12px;
+  padding: 0 4px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 12px;
+  font-size: 12px;
+}
+
+.check input {
+  width: auto;
+}
+
+.segment-bounds {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.segment-bounds li {
+  padding: 2px 0;
+  border-bottom: 1px solid #c4c4c4;
+}
+
 .step-actions {
   margin-top: 16px;
   justify-content: center;

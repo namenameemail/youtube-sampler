@@ -50,3 +50,18 @@ export function computeSourcePeaks(wavPath, buckets) {
   const count = Math.max(1, Math.min(maxBuckets, Math.floor(Number(buckets) || 1)));
   return native().computePeaks(fs.realpathSync(file), count);
 }
+
+export function detectOnsets(wavPath, startSec, endSec, params = {}) {
+  const file = String(wavPath ?? "");
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error("file not found");
+  if (path.extname(file).toLowerCase() !== ".wav") throw new Error("only wav segments allowed");
+  if (!isAllowed(file)) throw new Error("path not allowed");
+  return native().detectOnsets(
+    fs.realpathSync(file),
+    Number(startSec) || 0,
+    Number(endSec) || 0,
+    Number(params.min_duration) || 0,
+    Number(params.max_duration) || 0,
+    Number(params.sensitivity) || 0,
+  );
+}

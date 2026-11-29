@@ -129,10 +129,114 @@ Napi::Value computePeaks(const Napi::CallbackInfo& info) {
   return out;
 }
 
+std::vector<int16_t> readRange(const std::string& path, double start_sec, double end_sec, uint32_t& rate) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) throw std::runtime_error("file not found");
+  const WavInfo wav = readInfo(in);
+  if (wav.channels != 1) throw std::runtime_error("unsupported wav");
+  rate = wav.sample_rate;
+  const uint64_t sample_count = wav.data_bytes / 2;
+  uint64_t start = static_cast<uint64_t>(std::floor(start_sec * rate));
+  uint64_t end = static_cast<uint64_t>(std::ceil(end_sec * rate));
+  if (start > sample_count) start = sample_count;
+  if (end > sample_count) end = sample_count;
+  if (end <= start) return {};
+  in.clear();
+  in.seekg(wav.data_offset + static_cast<std::streamoff>(start * 2));
+  std::vector<int16_t> samples(static_cast<size_t>(end - start));
+  in.read(reinterpret_cast<char*>(samples.data()), static_cast<std::streamsize>(samples.size() * 2));
+  if (in.gcount() != static_cast<std::streamsize>(samples.size() * 2)) {
+    throw std::runtime_error("truncated wav");
+  }
+  return samples;
+}
+
+Napi::Value detectOnsets(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  if (info.Length() < 6) throw Napi::TypeError::New(env, "detectOnsets(path, start, end, min, max, sensitivity)");
+  const std::string path = info[0].As<Napi::String>();
+  const double start_sec = info[1].As<Napi::Number>().DoubleValue();
+  const double end_sec = info[2].As<Napi::Number>().DoubleValue();
+  const double min_duration = info[3].As<Napi::Number>().DoubleValue();
+  const double max_duration = info[4].As<Napi::Number>().DoubleValue();
+  double sensitivity = info[5].As<Napi::Number>().DoubleValue();
+  if (sensitivity < 0) sensitivity = 0;
+  if (sensitivity > 1) sensitivity = 1;
+
+  uint32_t rate = 0;
+  std::vector<int16_t> samples;
+  try {
+    samples = readRange(path, start_sec, end_sec, rate);
+  } catch (const std::runtime_error& err) {
+    throw Napi::Error::New(env, err.what());
+  }
+
+  const double duration = end_sec - start_sec;
+  Napi::Array out = Napi::Array::New(env);
+  auto push = [&](double start, double end) {
+    Napi::Object item = Napi::Object::New(env);
+    item.Set("start_sec", start);
+    item.Set("end_sec", end);
+    out.Set(out.Length(), item);
+  };
+  if (samples.empty() || duration <= 0 || !rate) return out;
+
+  const size_t window = static_cast<size_t>(rate * 0.02);
+  const size_t hop = static_cast<size_t>(rate * 0.01);
+  if (!window || !hop) return out;
+
+  std::vector<float> flux;
+  float prev = 0;
+  for (size_t pos = 0; pos + window <= samples.size(); pos += hop) {
+    float energy = 0;
+    for (size_t n = 0; n < window; n++) {
+      const float value = samples[pos + n] / 32767.f;
+      energy += value * value;
+    }
+    flux.push_back(std::max(0.f, energy - prev));
+    prev = energy;
+  }
+  if (flux.empty()) return out;
+
+  std::vector<float> sorted = flux;
+  std::sort(sorted.begin(), sorted.end());
+  const float median = sorted[sorted.size() / 2];
+  float mad = 0;
+  for (float value : sorted) mad = std::max(mad, std::fabs(value - median));
+  mad = std::max(mad, 1e-9f);
+  const float threshold = median + mad * static_cast<float>(2.0 + (1.0 - sensitivity) * 6.0);
+
+  std::vector<double> onsets;
+  double last = -1;
+  const double hop_sec = static_cast<double>(hop) / rate;
+  for (size_t i = 0; i < flux.size(); i++) {
+    if (flux[i] < threshold) continue;
+    const double t = static_cast<double>(i) * hop_sec;
+    if (t - last >= min_duration * 0.5) {
+      onsets.push_back(t);
+      last = t;
+    }
+  }
+
+  if (onsets.empty()) {
+    push(start_sec, std::min(end_sec, start_sec + max_duration));
+    return out;
+  }
+
+  for (size_t i = 0; i < onsets.size(); i++) {
+    const double seg_start = start_sec + onsets[i];
+    const double rel_end = i + 1 < onsets.size() ? onsets[i + 1] : duration;
+    const double seg_end = std::min(start_sec + rel_end, seg_start + max_duration);
+    if (seg_end - seg_start >= min_duration) push(seg_start, std::min(seg_end, end_sec));
+  }
+  return out;
+}
+
 }  // namespace
 
 Napi::Object init(Napi::Env env, Napi::Object exports) {
   exports.Set("computePeaks", Napi::Function::New(env, computePeaks));
+  exports.Set("detectOnsets", Napi::Function::New(env, detectOnsets));
   return exports;
 }
 

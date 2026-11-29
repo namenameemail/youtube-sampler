@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import WaveSurfer from "wavesurfer.js";
 import HoverPlugin from "wavesurfer.js/dist/plugins/hover.esm.js";
 import RegionsPlugin from "wavesurfer.js/dist/plugins/regions.esm.js";
@@ -23,10 +23,19 @@ function formatTime(ms) {
   return minutes > 0 ? `${minutes}:${rest.padStart(4, "0")}` : `${rest} с`;
 }
 
-export default function Overview({ title, sourcePath, durationMs, segments = [], analyzedRanges = [] }) {
+const Overview = forwardRef(function Overview(
+  { title, sourcePath, durationMs, segments = [], analyzedRanges = [] },
+  ref,
+) {
   const containerRef = useRef(null);
+  const apiRef = useRef({});
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
+
+  useImperativeHandle(ref, () => ({
+    getSelection: () => apiRef.current.getSelection?.() ?? { startMs: 0, endMs: 0 },
+    setOverlays: (next) => apiRef.current.setOverlays?.(next),
+  }));
 
   useEffect(() => {
     const container = containerRef.current;
@@ -140,6 +149,13 @@ export default function Overview({ title, sourcePath, durationMs, segments = [],
       }
       raiseAnalyze();
     }
+
+    apiRef.current.getSelection = selectionMs;
+    apiRef.current.setOverlays = (next) => {
+      overlays.segments = next?.segments ?? [];
+      overlays.analyzedRanges = next?.analyzedRanges ?? [];
+      if (regions) drawOverlays();
+    };
 
     function selectionMs() {
       const region = findRegion(REGION_ANALYZE);
@@ -422,6 +438,7 @@ export default function Overview({ title, sourcePath, durationMs, segments = [],
 
     return () => {
       alive = false;
+      apiRef.current = {};
       clearTimeout(refreshTimer);
       zoomCleanup?.();
       panCleanup?.();
@@ -429,6 +446,11 @@ export default function Overview({ title, sourcePath, durationMs, segments = [],
       ws.destroy();
     };
   }, [sourcePath, durationMs]);
+
+  useEffect(() => {
+    if (!ready) return;
+    apiRef.current.setOverlays?.({ segments, analyzedRanges });
+  }, [segments, analyzedRanges, ready]);
 
   return (
     <div className="source-waveform-wrap">
@@ -445,4 +467,6 @@ export default function Overview({ title, sourcePath, durationMs, segments = [],
       <p className="error">{error}</p>
     </div>
   );
-}
+});
+
+export default Overview;

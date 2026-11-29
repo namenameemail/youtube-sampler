@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Overview from "./Overview.jsx";
+import { mergeRanges, subtractRanges } from "./range-utils.js";
 import "./App.css";
 
 export function initialStep(settings) {
@@ -136,7 +137,7 @@ export default function App() {
           />
         )}
         {step === "download" && <DownloadStep progress={progress} onCancel={cancelDownload} />}
-        {step === "workspace" && <Workspace result={result} />}
+        {step === "workspace" && <Workspace result={result} url={url} />}
       </main>
       {settingsOpen && (
         <SettingsDialog
@@ -168,15 +169,146 @@ function DownloadStep({ progress, onCancel }) {
   );
 }
 
-function Workspace({ result }) {
+function Workspace({ result, url }) {
+  const overviewRef = useRef(null);
+  const [segments, setSegments] = useState([]);
+  const [analyzedRanges, setAnalyzedRanges] = useState([]);
+  const [mode, setMode] = useState("silence");
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setSegments([]);
+    setAnalyzedRanges([]);
+    setError("");
+    setProgress("");
+  }, [result?.source_path]);
+
+  useEffect(() => {
+    return window.sampler.on("job-progress", (payload) => {
+      if (payload?.step === "analyze") setProgress(payload.message ?? "");
+    });
+  }, []);
+
+  async function analyze() {
+    const selection = overviewRef.current?.getSelection() ?? { startMs: 0, endMs: 0 };
+    const pending = subtractRanges(selection, analyzedRanges);
+    if (!pending.length) {
+      setError("Выделенная область уже проанализирована");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    setProgress("Анализ…");
+    try {
+      const settings = await window.sampler.invoke("get_settings");
+      const response = await window.sampler.invoke("analyze_youtube_audio", {
+        url,
+        title: result.title,
+        sourcePath: result.source_path,
+        samplesDir: settings.samples_dir,
+        detection: detectionParams(mode),
+        analyzeRanges: pending.map((range) => ({ startMs: range.startMs, endMs: range.endMs })),
+        existingSegments: segments,
+      });
+      setSegments(response.segments ?? []);
+      setAnalyzedRanges(mergeRanges([...(response.analyzed_ranges ?? []), ...pending]));
+      setProgress("Готово");
+    } catch (err) {
+      const message = String(err.message || err);
+      setProgress("");
+      if (!message.includes("cancelled")) setError(message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="step step-workspace">
       {result?.source_path && (
-        <Overview title={result.title} sourcePath={result.source_path} durationMs={result.duration_ms} />
+        <Overview
+          ref={overviewRef}
+          title={result.title}
+          sourcePath={result.source_path}
+          durationMs={result.duration_ms}
+          segments={segments}
+          analyzedRanges={analyzedRanges}
+        />
+      )}
+      <fieldset className="detect-mode">
+        <legend>Режим детекции</legend>
+        <label className="check">
+          <input type="radio" name="mode" checked={mode === "silence"} onChange={() => setMode("silence")} />
+          По тишине
+        </label>
+        <label className="check">
+          <input type="radio" name="mode" checked={mode === "onset"} onChange={() => setMode("onset")} />
+          По ударам
+        </label>
+      </fieldset>
+      <form
+        className="row analyze-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          analyze();
+        }}
+      >
+        <button type="submit" disabled={busy || !result?.source_path}>
+          Анализировать
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={!busy}
+          onClick={() => window.sampler.invoke("cancel_job")}
+        >
+          Отмена
+        </button>
+      </form>
+      {progress && (
+        <div className="progress-wrap">
+          <p className="progress-msg">{progress}</p>
+        </div>
+      )}
+      <p className="error">{error}</p>
+      {segments.length > 0 && (
+        <ul className="segment-bounds">
+          {segments.map((segment) => (
+            <li key={segment.index}>
+              {formatSpan(segment.start_ms)}–{formatSpan(segment.end_ms)}
+            </li>
+          ))}
+        </ul>
       )}
       <LogDetails />
     </section>
   );
+}
+
+function detectionParams(mode) {
+  if (mode === "onset") {
+    return {
+      mode: "onset",
+      silence_db: -35,
+      silence_min_gap: 0.25,
+      min_duration: 0.05,
+      max_duration: 3,
+      sensitivity: 0.5,
+    };
+  }
+  return {
+    mode: "silence",
+    silence_db: -35,
+    silence_min_gap: 0.25,
+    min_duration: 0.1,
+    max_duration: 3,
+    sensitivity: 0.5,
+  };
+}
+
+function formatSpan(ms) {
+  return `${(ms / 1000).toFixed(2)} с`;
 }
 
 function LogDetails() {
