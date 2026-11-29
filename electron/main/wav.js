@@ -18,6 +18,18 @@ export function analysisPath(dir, videoId) {
   return path.join(dir, `${videoId}.analysis.json`);
 }
 
+export function sanitizeDirName(title) {
+  let out = String(title ?? "")
+    .replace(/[^A-Za-z0-9 \-_]/g, "_")
+    .split(/\s+/)
+    .join(" ")
+    .replace(/^_+|_+$/g, "")
+    .trim();
+  if (!out) out = "untitled";
+  if (out.length > 80) out = out.slice(0, 80).trimEnd();
+  return out;
+}
+
 export function wavStale(audioPath, wavPath) {
   if (!fs.existsSync(wavPath)) return true;
   if (!audioPath || !fs.existsSync(audioPath)) return false;
@@ -64,20 +76,33 @@ export function readAnalysis(dir, videoId) {
   }
 }
 
-export function writeAnalysis({ dir, videoId, url, title, wav, durationMs, analyzedRanges }) {
+export function writeAnalysis({
+  dir,
+  videoId,
+  url,
+  title,
+  wav,
+  durationMs,
+  analyzedRanges,
+  samplesDir,
+  samplesOutputDir,
+  segments,
+  sourcePeaks,
+  detection: detectionParams,
+}) {
   const prev = readAnalysis(dir, videoId);
   const cache = {
     version: 2,
     video_id: videoId,
     url: url || prev?.url || "",
     title: title || prev?.title || videoId,
-    samples_dir: prev?.samples_dir || "",
-    samples_output_dir: prev?.samples_output_dir || "",
-    analyzed_ranges: analyzedRanges || prev?.analyzed_ranges || [],
-    detection: prev?.detection || detection,
-    segments: prev?.segments || [],
+    samples_dir: samplesDir ?? prev?.samples_dir ?? "",
+    samples_output_dir: samplesOutputDir ?? prev?.samples_output_dir ?? "",
+    analyzed_ranges: analyzedRanges ?? prev?.analyzed_ranges ?? [],
+    detection: detectionParams ?? prev?.detection ?? detection,
+    segments: segments ?? prev?.segments ?? [],
     source_wav_path: wav,
-    source_peaks: prev?.source_peaks || [],
+    source_peaks: sourcePeaks ?? prev?.source_peaks ?? [],
     duration_ms: durationMs || prev?.duration_ms || 0,
   };
   const file = analysisPath(dir, videoId);

@@ -4,8 +4,8 @@ import path from "node:path";
 import { sidecarPath } from "./binaries.js";
 import { bindChild, isCurrentJob, jobGeneration } from "./download.js";
 import { writeLog } from "./log.js";
-import { detectOnsets } from "./peaks.js";
-import { readAnalysis, writeAnalysis } from "./wav.js";
+import { computeSourcePeaks, detectOnsets, peakBuckets } from "./peaks.js";
+import { readAnalysis, sanitizeDirName, wavDurationMs, writeAnalysis } from "./wav.js";
 
 function send(sender, message, percent) {
   if (!sender.isDestroyed()) sender.send("job-progress", { step: "analyze", message, percent });
@@ -64,6 +64,54 @@ function overlaps(bound, existing) {
     if (overlap <= 0) return false;
     const other = Math.max(item.end_ms - item.start_ms, 1);
     return overlap * 100 >= Math.min(length, other) * 50;
+  });
+}
+
+function cardPeaks(wavPath) {
+  const raw = computeSourcePeaks(wavPath, 128);
+  const peaks = [];
+  for (let i = 0; i < raw.length; i += 2) peaks.push(Math.max(Math.abs(raw[i]), Math.abs(raw[i + 1] ?? 0)));
+  return peaks;
+}
+
+function cutSegment(wav, startSec, durationSec, output, gen) {
+  const ffmpeg = sidecarPath("ffmpeg");
+  if (!ffmpeg) return Promise.reject(new Error("ffmpeg не найден — запустите npm run fetch-binaries"));
+  return new Promise((resolve, reject) => {
+    const proc = spawn(ffmpeg, [
+      "-y",
+      "-loglevel",
+      "error",
+      "-ss",
+      startSec.toFixed(6),
+      "-i",
+      wav,
+      "-t",
+      Math.max(durationSec, 0).toFixed(6),
+      "-ac",
+      "1",
+      "-ar",
+      "44100",
+      "-sample_fmt",
+      "s16",
+      output,
+    ]);
+    bindChild(proc);
+    let err = "";
+    proc.stderr.on("data", (buf) => {
+      err = (err + buf.toString()).slice(-4000);
+    });
+    proc.on("close", (code) => {
+      if (!isCurrentJob(gen)) {
+        reject(new Error("cancelled"));
+        return;
+      }
+      if (code !== 0) {
+        reject(new Error(err.trim() || `ffmpeg ${code}`));
+        return;
+      }
+      resolve();
+    });
   });
 }
 
@@ -153,13 +201,32 @@ export async function analyzeAudio(sender, payload = {}) {
   const fresh = found.filter((bound) => bound.end_ms > bound.start_ms && !overlaps(bound, existing));
   if (!fresh.length && !existing.length) throw new Error("сэмплы не найдены — попробуйте другой режим или параметры");
 
-  const segments = [
-    ...existing.map((item, index) => ({ ...item, index: item.index ?? index })),
-    ...fresh.map((item, index) => ({ ...item, index: existing.length + index })),
-  ];
   const videoId = path.basename(sourcePath).replace(/\.source\.wav$/, "");
   const dir = path.dirname(sourcePath);
   const cached = readAnalysis(dir, videoId);
+  const title = payload.title || cached?.title || videoId;
+  const outputDir = path.join(samplesDir, sanitizeDirName(title));
+  fs.mkdirSync(outputDir, { recursive: true });
+
+  const segments = existing.map((item, index) => ({ ...item, index: item.index ?? index }));
+  if (fresh.length) send(sender, `Найдено ${fresh.length} новых сэмплов, нарезка…`, 20);
+  for (let i = 0; i < fresh.length; i++) {
+    if (!isCurrentJob(gen)) throw new Error("cancelled");
+    const bound = fresh[i];
+    const index = segments.length;
+    send(sender, `Нарезка сэмпла ${i + 1}/${fresh.length}…`, 20 + (70 * i) / fresh.length);
+    const file = path.join(outputDir, `segment_${String(index).padStart(3, "0")}.wav`);
+    await cutSegment(sourcePath, bound.start_ms / 1000, (bound.end_ms - bound.start_ms) / 1000, file, gen);
+    segments.push({
+      index,
+      start_ms: bound.start_ms,
+      end_ms: bound.end_ms,
+      duration_ms: bound.end_ms - bound.start_ms,
+      peaks: cardPeaks(file),
+      file_path: file,
+    });
+  }
+
   const analyzed = mergeMs([
     ...(cached?.analyzed_ranges ?? []),
     ...ranges.map((range) => ({
@@ -167,18 +234,25 @@ export async function analyzeAudio(sender, payload = {}) {
       end_ms: Number(range.endMs ?? range.end_ms ?? 0),
     })),
   ]);
-  if (cached || videoId) {
-    writeAnalysis({
-      dir,
-      videoId,
-      url: payload.url || cached?.url || "",
-      title: payload.title || cached?.title || videoId,
-      wav: sourcePath,
-      durationMs: cached?.duration_ms || 0,
-      analyzedRanges: analyzed,
-    });
-  }
+  const durationMs = cached?.duration_ms || wavDurationMs(sourcePath);
+  const sourcePeaks = cached?.source_peaks?.length
+    ? cached.source_peaks
+    : Array.from(computeSourcePeaks(sourcePath, peakBuckets(durationMs)));
+  writeAnalysis({
+    dir,
+    videoId,
+    url: payload.url || cached?.url || "",
+    title,
+    wav: sourcePath,
+    durationMs,
+    analyzedRanges: analyzed,
+    samplesDir,
+    samplesOutputDir: outputDir,
+    segments,
+    sourcePeaks,
+    detection,
+  });
   send(sender, "Готово", 100);
   writeLog(`[analyze] segments=${segments.length}`);
-  return { segments, analyzed_ranges: analyzed };
+  return { segments, analyzed_ranges: analyzed, samples_output_dir: outputDir };
 }

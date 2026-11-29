@@ -201,7 +201,8 @@ function emitReady(sender, gen, { url, videoId, dir, wav, downloadCached, title 
   }
   const cached = readAnalysis(dir, videoId);
   const resolvedTitle = title && title !== videoId ? title : cached?.title || videoId;
-  writeAnalysis({ dir, videoId, url, title: resolvedTitle, wav, durationMs });
+  const saved = writeAnalysis({ dir, videoId, url, title: resolvedTitle, wav, durationMs });
+  const segments = (saved.segments ?? []).filter((segment) => segment?.file_path && fs.existsSync(segment.file_path));
   emitProgress(sender, "Скачивание завершено", 100);
   send(sender, "download-done", {
     title: resolvedTitle,
@@ -209,6 +210,9 @@ function emitReady(sender, gen, { url, videoId, dir, wav, downloadCached, title 
     source_path: wav,
     duration_ms: durationMs,
     download_cached: downloadCached,
+    segments,
+    analyzed_ranges: saved.analyzed_ranges ?? [],
+    samples_output_dir: saved.samples_output_dir ?? "",
   });
 }
 

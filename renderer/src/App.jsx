@@ -171,19 +171,21 @@ function DownloadStep({ progress, onCancel }) {
 
 function Workspace({ result, url }) {
   const overviewRef = useRef(null);
-  const [segments, setSegments] = useState([]);
-  const [analyzedRanges, setAnalyzedRanges] = useState([]);
+  const [segments, setSegments] = useState(result?.segments ?? []);
+  const [analyzedRanges, setAnalyzedRanges] = useState(result?.analyzed_ranges ?? []);
+  const [outputDir, setOutputDir] = useState(result?.samples_output_dir ?? "");
   const [mode, setMode] = useState("silence");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    setSegments([]);
-    setAnalyzedRanges([]);
+    setSegments(result?.segments ?? []);
+    setAnalyzedRanges(result?.analyzed_ranges ?? []);
+    setOutputDir(result?.samples_output_dir ?? "");
     setError("");
     setProgress("");
-  }, [result?.source_path]);
+  }, [result]);
 
   useEffect(() => {
     return window.sampler.on("job-progress", (payload) => {
@@ -213,6 +215,7 @@ function Workspace({ result, url }) {
         existingSegments: segments,
       });
       setSegments(response.segments ?? []);
+      setOutputDir(response.samples_output_dir ?? "");
       setAnalyzedRanges(mergeRanges([...(response.analyzed_ranges ?? []), ...pending]));
       setProgress("Готово");
     } catch (err) {
@@ -273,13 +276,17 @@ function Workspace({ result, url }) {
       )}
       <p className="error">{error}</p>
       {segments.length > 0 && (
-        <ul className="segment-bounds">
-          {segments.map((segment) => (
-            <li key={segment.index}>
-              {formatSpan(segment.start_ms)}–{formatSpan(segment.end_ms)}
-            </li>
-          ))}
-        </ul>
+        <section className="samples">
+          <p className="hint">
+            Найдено сэмплов: {segments.length}
+            {outputDir ? ` → ${outputDir}` : ""}
+          </p>
+          <div className="segments-grid">
+            {segments.map((segment) => (
+              <SegmentCard key={segment.index} segment={segment} />
+            ))}
+          </div>
+        </section>
       )}
       <LogDetails />
     </section>
@@ -308,7 +315,63 @@ function detectionParams(mode) {
 }
 
 function formatSpan(ms) {
-  return `${(ms / 1000).toFixed(2)} с`;
+  const seconds = ms / 1000;
+  const minutes = Math.floor(seconds / 60);
+  const rest = (seconds % 60).toFixed(1);
+  return minutes > 0 ? `${minutes}:${rest.padStart(4, "0")}` : `${rest} с`;
+}
+
+function SegmentCard({ segment }) {
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth || 260;
+    const height = 64;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const peaks = segment.peaks ?? [];
+    if (!peaks.length) return;
+    const mid = height / 2;
+    const half = mid * 0.96;
+    const step = peaks.length > 1 ? width / (peaks.length - 1) : 0;
+    ctx.strokeStyle = "#444";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    peaks.forEach((value, index) => {
+      const amp = Math.min(1, Math.max(0, value)) * half;
+      const x = index * step;
+      if (index === 0) ctx.moveTo(x, mid - amp);
+      else ctx.lineTo(x, mid - amp);
+    });
+    ctx.stroke();
+    ctx.beginPath();
+    peaks.forEach((value, index) => {
+      const amp = Math.min(1, Math.max(0, value)) * half;
+      const x = index * step;
+      if (index === 0) ctx.moveTo(x, mid + amp);
+      else ctx.lineTo(x, mid + amp);
+    });
+    ctx.stroke();
+  }, [segment]);
+
+  return (
+    <article className="segment-card">
+      <div className="segment-header">
+        <span className="segment-num">#{segment.index + 1}</span>
+        <span className="segment-time">
+          {formatSpan(segment.start_ms)} – {formatSpan(segment.end_ms)}
+        </span>
+        <span className="segment-dur">{formatSpan(segment.duration_ms ?? segment.end_ms - segment.start_ms)}</span>
+      </div>
+      <canvas ref={canvasRef} className="waveform-canvas" />
+    </article>
+  );
 }
 
 function LogDetails() {
