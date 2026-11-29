@@ -29,6 +29,19 @@ export default function App() {
     window.sampler.invoke("get_settings").then((settings) => {
       setStep(initialStep(settings));
     });
+    window.sampler.invoke("check_youtube_login").then((res) => {
+      if (res.status === "ok") {
+        setLoggedIn(true);
+        setLoginStatus("Вход выполнен");
+        return;
+      }
+      setLoggedIn(false);
+      setLoginStatus(
+        res.status === "expired"
+          ? "Сохранённый вход устарел — нажмите YouTube login"
+          : "Нет сохранённого входа — нажмите YouTube login",
+      );
+    }).catch(() => {});
     window.sampler.invoke("check_sidecars").then((status) => {
       if (!status.ytdlp || !status.ffmpeg) {
         setSidecarError("Нет yt-dlp или ffmpeg — npm run fetch-binaries");
@@ -186,7 +199,7 @@ function Workspace({ result, url, onNewVideo }) {
   const [error, setError] = useState("");
   const [playingIndex, setPlayingIndex] = useState(null);
   const holdRef = useRef({ kind: null, token: 0, base: 0 });
-  const visualRef = useRef({ playheadMs: null, scrubMs: null, playingIndex: null });
+  const visualRef = useRef({ playheadMs: null, startMs: null, playingIndex: null });
 
   function paint(next) {
     visualRef.current = { ...visualRef.current, ...next };
@@ -197,7 +210,7 @@ function Workspace({ result, url, onNewVideo }) {
   function stopHold() {
     holdRef.current.token += 1;
     holdRef.current.kind = null;
-    paint({ playheadMs: null, scrubMs: null, playingIndex: null });
+    paint({ playheadMs: null, startMs: null, playingIndex: null });
     window.sampler.invoke("stop_playback").catch(() => {});
   }
 
@@ -209,7 +222,7 @@ function Workspace({ result, url, onNewVideo }) {
     const token = ++holdRef.current.token;
     holdRef.current.kind = "scrub";
     holdRef.current.base = 0;
-    paint({ playheadMs: ms, scrubMs: ms, playingIndex: null });
+    paint({ playheadMs: ms, startMs: ms, playingIndex: null });
     window.sampler.invoke("start_playback", { path: result.source_path, startMs: ms }).catch((err) => {
       if (holdRef.current.token !== token) return;
       stopHold();
@@ -223,7 +236,7 @@ function Workspace({ result, url, onNewVideo }) {
     const token = ++holdRef.current.token;
     holdRef.current.kind = "segment";
     holdRef.current.base = segment.start_ms;
-    paint({ playheadMs: segment.start_ms, scrubMs: null, playingIndex: segment.index });
+    paint({ playheadMs: segment.start_ms, startMs: segment.start_ms, playingIndex: segment.index });
     window.sampler.invoke("start_playback", { path: segment.file_path, startMs: 0 }).catch((err) => {
       if (holdRef.current.token !== token) return;
       stopHold();

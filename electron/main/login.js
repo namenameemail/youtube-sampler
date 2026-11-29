@@ -53,6 +53,15 @@ function hasSession(file) {
     });
 }
 
+export function checkSavedLogin() {
+  const file = cookiesPath();
+  if (!fs.existsSync(file)) return { status: "missing" };
+  if (hasSession(file)) return { status: "ok" };
+  fs.rmSync(file, { force: true });
+  writeLog("[youtube_login] saved cookies expired");
+  return { status: "expired" };
+}
+
 export async function startYoutubeLogin(onStatus) {
   const bin = sidecarPath("yt-dlp");
   if (!bin) throw new Error("yt-dlp не найден — запустите npm run fetch-binaries");

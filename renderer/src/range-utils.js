@@ -1,4 +1,4 @@
-export const DEFAULT_SELECTION_MS = 120_000;
+export const MAX_SELECTION_MS = 120_000;
 
 export function normalizeRange(range) {
   return {
@@ -9,7 +9,7 @@ export function normalizeRange(range) {
 
 export function defaultSelection(durationMs) {
   if (!durationMs) return { startMs: 0, endMs: 0 };
-  return { startMs: 0, endMs: Math.min(durationMs, DEFAULT_SELECTION_MS) };
+  return { startMs: 0, endMs: Math.min(durationMs, MAX_SELECTION_MS) };
 }
 
 export function mergeRanges(ranges) {

@@ -2,14 +2,13 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import WaveSurfer from "wavesurfer.js";
 import HoverPlugin from "wavesurfer.js/dist/plugins/hover.esm.js";
 import RegionsPlugin from "wavesurfer.js/dist/plugins/regions.esm.js";
-import { defaultSelection } from "./range-utils.js";
+import { defaultSelection, MAX_SELECTION_MS } from "./range-utils.js";
 
 const REGION_ANALYZE = "analyze";
 const REGION_ANALYZED = "analyzed-";
 const REGION_SEGMENT = "seg-";
-const REGION_PLAYHEAD = "playhead";
-const REGION_SCRUB = "scrub-start";
 const MIN_SELECT_SEC = 0.05;
+const MAX_SELECT_SEC = MAX_SELECTION_MS / 1000;
 const ZOOM_MAX = 20000;
 const ZOOM_SENSITIVITY = 0.0018;
 
@@ -40,6 +39,7 @@ const Overview = forwardRef(function Overview(
   useImperativeHandle(ref, () => ({
     getSelection: () => apiRef.current.getSelection?.() ?? { startMs: 0, endMs: 0 },
     setOverlays: (next) => apiRef.current.setOverlays?.(next),
+    setPlayback: (state) => apiRef.current.setPlayback?.(state),
   }));
 
   useEffect(() => {
@@ -106,8 +106,13 @@ const Overview = forwardRef(function Overview(
       const length = duration() || durationMs / 1000;
       if (!length) return;
       removeRegion(REGION_ANALYZE);
-      const start = Math.max(0, startMs / 1000);
-      const end = Math.min(length, endMs / 1000);
+      let start = Math.max(0, startMs / 1000);
+      let end = Math.min(length, endMs / 1000);
+      if (end - start > MAX_SELECT_SEC) end = start + MAX_SELECT_SEC;
+      if (end > length) {
+        end = length;
+        start = Math.max(0, end - MAX_SELECT_SEC);
+      }
       if (end <= start) return;
       regions.addRegion({
         id: REGION_ANALYZE,
@@ -116,6 +121,8 @@ const Overview = forwardRef(function Overview(
         color: "rgba(255, 200, 60, 0.22)",
         drag: allowed,
         resize: allowed,
+        minLength: MIN_SELECT_SEC,
+        maxLength: MAX_SELECT_SEC,
       });
       const region = findRegion(REGION_ANALYZE);
       analyzeLength = region.end - region.start;
@@ -157,22 +164,49 @@ const Overview = forwardRef(function Overview(
       raiseAnalyze();
     }
 
-    function placeMarker(id, ms, color) {
-      removeRegion(id);
-      if (ms == null || !regions) return;
-      const length = duration() || durationMs / 1000;
-      if (!length) return;
-      const start = Math.max(0, Math.min(length, ms / 1000));
-      const width = Math.max(0.02, length / 2000);
-      regions.addRegion({
-        id,
-        start,
-        end: Math.min(length, start + width),
-        color,
-        drag: false,
-        resize: false,
-      });
-      paintUnder(findRegion(id));
+    let playback = null;
+
+    function playbackLayer() {
+      const wrapper = ws?.getWrapper();
+      if (!wrapper) return null;
+      if (playback?.layer.isConnected) return playback;
+      const layer = document.createElement("div");
+      layer.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:20;";
+      const start = document.createElement("div");
+      start.style.cssText =
+        "position:absolute;top:0;display:none;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:9px solid rgba(200,150,10,0.95);transform:translateX(-50%);";
+      const line = document.createElement("div");
+      line.style.cssText = "position:absolute;top:0;bottom:0;display:none;width:2px;background:#d21b1b;transform:translateX(-1px);";
+      const label = document.createElement("div");
+      label.style.cssText =
+        "position:absolute;top:2px;left:4px;font-size:11px;line-height:1.2;color:#fff;background:#d21b1b;padding:1px 3px;border-radius:2px;white-space:nowrap;";
+      line.appendChild(label);
+      layer.appendChild(start);
+      layer.appendChild(line);
+      wrapper.appendChild(layer);
+      playback = { layer, start, line, label };
+      return playback;
+    }
+
+    function showMarker(el, ms, length) {
+      if (ms == null || !length) {
+        el.style.display = "none";
+        return null;
+      }
+      const sec = Math.max(0, Math.min(length, ms / 1000));
+      el.style.display = "";
+      el.style.left = `${(sec / length) * 100}%`;
+      return sec;
+    }
+
+    function reveal(sec, length) {
+      const view = scrollEl();
+      const wrapper = ws?.getWrapper();
+      if (!view || !wrapper || !length) return;
+      const x = (sec / length) * (wrapper.scrollWidth || view.clientWidth);
+      const margin = 24;
+      if (x < view.scrollLeft + margin) view.scrollLeft = Math.max(0, x - margin);
+      else if (x > view.scrollLeft + view.clientWidth - margin) view.scrollLeft = x - view.clientWidth + margin;
     }
 
     apiRef.current.getSelection = selectionMs;
@@ -181,14 +215,27 @@ const Overview = forwardRef(function Overview(
       overlays.analyzedRanges = next?.analyzedRanges ?? [];
       if (regions) drawOverlays();
     };
-    apiRef.current.setPlayback = ({ playheadMs, scrubMs, playingIndex }) => {
+    apiRef.current.setPlayback = ({ playheadMs, startMs, playingIndex }) => {
       if (!regions) return;
       if (playingIndex !== overlays.playingIndex) {
         overlays.playingIndex = playingIndex ?? null;
         drawOverlays();
       }
-      placeMarker(REGION_PLAYHEAD, playheadMs, "rgba(17, 17, 17, 0.85)");
-      placeMarker(REGION_SCRUB, scrubMs, "rgba(200, 150, 10, 0.9)");
+      const marks = playbackLayer();
+      const length = duration() || durationMs / 1000;
+      if (!marks) return;
+      showMarker(marks.start, startMs, length);
+      const sec = showMarker(marks.line, playheadMs, length);
+      if (sec == null) return;
+      marks.label.textContent = formatTime(playheadMs);
+      reveal(sec, length);
+      const view = scrollEl();
+      const wrapper = ws.getWrapper();
+      if (!view || !wrapper) return;
+      const x = (sec / length) * (wrapper.scrollWidth || view.clientWidth);
+      const nearRight = x > view.scrollLeft + view.clientWidth - 70;
+      marks.label.style.left = nearRight ? "auto" : "4px";
+      marks.label.style.right = nearRight ? "4px" : "auto";
     };
 
     function selectionMs() {
@@ -360,10 +407,16 @@ const Overview = forwardRef(function Overview(
         const current = clientXToSec(event.clientX);
         const region = findRegion(REGION_ANALYZE);
         if (!region || !length) return;
+        let lo = Math.min(anchor, current);
+        let hi = Math.max(anchor, current);
+        if (hi - lo > MAX_SELECT_SEC) {
+          if (current >= anchor) hi = lo + MAX_SELECT_SEC;
+          else lo = hi - MAX_SELECT_SEC;
+        }
         fixing = true;
         region.setOptions({
-          start: Math.max(0, Math.min(anchor, current)),
-          end: Math.min(length, Math.max(anchor, current)),
+          start: Math.max(0, lo),
+          end: Math.min(length, hi),
         });
         paintAnalyze(region);
         fixing = false;
@@ -413,6 +466,7 @@ const Overview = forwardRef(function Overview(
     }
 
     regions = RegionsPlugin.create();
+    regions.adjustScroll = () => {};
     ws = WaveSurfer.create({
       container,
       height: 120,
@@ -438,7 +492,11 @@ const Overview = forwardRef(function Overview(
     });
 
     regions.on("region-update", (region, side) => {
-      if (region.id !== REGION_ANALYZE || side || fixing || selecting) return;
+      if (region.id !== REGION_ANALYZE || fixing || selecting) return;
+      if (side) {
+        analyzeLength = region.end - region.start;
+        return;
+      }
       const length = duration();
       if (!length || analyzeLength <= 0) return;
       const start = Math.max(0, Math.min(region.start, length - analyzeLength));
@@ -525,7 +583,7 @@ const Overview = forwardRef(function Overview(
           <span className="overview-preloader-text">{status}</span>
         </div>
       </div>
-      <p className="hint">Колёсико — зум, перетаскивание — пан · Ctrl+перетаскивание — выделение · Shift+удержание — прослушивание</p>
+      <p className="hint">Колёсико — зум, перетаскивание — пан · Ctrl+перетаскивание — выделение, максимум 2 мин · Shift+удержание — прослушивание</p>
       <p className="error">{error}</p>
     </div>
   );

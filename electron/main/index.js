@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { analyzeAudio } from "./analyze.js";
 import { checkSidecars } from "./binaries.js";
 import { cancelJob, startDownload } from "./download.js";
-import { startYoutubeLogin } from "./login.js";
+import { checkSavedLogin, startYoutubeLogin } from "./login.js";
 import { logPath, tailLog } from "./log.js";
 import { preloadPlayback, startPlayback, stopPlayback, wirePlayback } from "./playback.js";
 import { computeSourcePeaks } from "./peaks.js";
@@ -40,6 +40,8 @@ ipcMain.handle("download_youtube_audio", (event, payload) => {
 ipcMain.handle("cancel_job", () => {
   cancelJob();
 });
+
+ipcMain.handle("check_youtube_login", () => checkSavedLogin());
 
 ipcMain.handle("start_youtube_login", (event) =>
   startYoutubeLogin((message) => {
