@@ -30,6 +30,10 @@ async function pickFolder() {
 ipcMain.handle("pick_downloads_folder", pickFolder);
 ipcMain.handle("pick_samples_folder", pickFolder);
 
+ipcMain.handle("close_window", (event) => {
+  BrowserWindow.fromWebContents(event.sender)?.close();
+});
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 960,

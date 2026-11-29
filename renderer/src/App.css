@@ -1,19 +1,224 @@
-.title {
-  margin: 0;
-  padding: 12px 16px;
-  font: 600 14px sans-serif;
-  -webkit-app-region: drag;
-  app-region: drag;
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.4;
+  color: #2a2a2a;
+  background: #d8d8d8;
 }
 
-.status {
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
   margin: 0;
-  padding: 0 16px;
-  font: 13px sans-serif;
+  height: 100%;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 0 0 8px;
+  background: #c4c4c4;
+  border-bottom: 1px solid #a8a8a8;
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+  flex-shrink: 0;
+}
+
+.titlebar-text {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.titlebar-actions {
+  display: flex;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.win-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-left: 1px solid #a8a8a8;
+  background: #c4c4c4;
+  color: #333;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.win-btn:hover {
+  background: #b8b8b8;
+}
+
+.win-btn-icon {
+  font-size: 14px;
+}
+
+main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.step {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.step-centered {
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+.step-panel {
+  width: 100%;
+  max-width: 520px;
+}
+
+.step-panel-narrow {
+  max-width: 480px;
+}
+
+.step-title {
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #222;
+}
+
+.step-workspace {
+  padding: 8px;
+  overflow-y: auto;
+}
+
+.step-actions {
+  margin-top: 16px;
+  justify-content: center;
+}
+
+label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+input[type="url"],
+input[type="text"] {
+  width: 100%;
+  margin-top: 2px;
+  padding: 4px 6px;
+  border: 1px solid #a8a8a8;
+  background: #e8e8e8;
+  color: #222;
+}
+
+.url-input {
+  font-size: 14px;
+  padding: 8px 10px;
+}
+
+.path-row {
+  display: flex;
+  margin-bottom: 6px;
+}
+
+.path-row input {
+  flex: 1;
+  margin-top: 0;
+  border-right: none;
 }
 
 .row {
   display: flex;
-  gap: 8px;
-  padding: 12px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+button {
+  padding: 4px 10px;
+  border: 1px solid #a8a8a8;
+  background: #c8c8c8;
+  color: #222;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+button + button {
+  border-left: none;
+}
+
+button.secondary {
+  background: #bcbcbc;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.youtube-login-btn {
+  background: #bcbcbc;
+  font-size: 11px;
+}
+
+.hint {
+  color: #666;
+  font-size: 11px;
+  margin: 2px 0 6px;
+}
+
+.error {
+  color: #8b0000;
+  margin: 4px 0;
+  min-height: 1em;
+  font-size: 12px;
+}
+
+.settings-modal {
+  border: 1px solid #a8a8a8;
+  padding: 0;
+  background: #d8d8d8;
+  color: #222;
+  max-width: 480px;
+  width: calc(100% - 32px);
+}
+
+.settings-modal::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.settings-modal form {
+  padding: 16px;
+  margin: 0;
+}
+
+.settings-modal h2 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  text-transform: uppercase;
+}
+
+.modal-actions {
+  margin-top: 12px;
 }
