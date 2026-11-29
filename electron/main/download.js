@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { jsRuntimeArgs, sidecarPath } from "./binaries.js";
 import { cookiesPath, logPath, writeLog } from "./log.js";
+import { proxyArgs } from "./proxy.js";
 import { getDownloadsDir } from "./settings.js";
+import { isReloadError, updateYtdlp } from "./ytdlp-update.js";
 import { readAnalysis, sourceWavPath, wavDurationMs, wavStale, writeAnalysis } from "./wav.js";
 
 const exts = ["m4a", "mp3", "opus", "aac", "webm", "mkv", "mp4", "wav"];
@@ -53,6 +55,53 @@ function cookieArgs(auth) {
   const file = cookiesPath();
   if (fs.existsSync(file)) return ["--cookies", file];
   return ["--cookies-from-browser", auth.browser || "chrome", "--cookies", file];
+}
+
+function spawnDownload(sender, args) {
+  return new Promise((resolve) => {
+    const proc = spawn(sidecarPath("yt-dlp"), args);
+    child = proc;
+    let stderr = "";
+
+    const onLine = (line) => {
+      const text = line.trim();
+      if (!text) return;
+      emitLog(sender, `[download] ${text}`);
+      const match = text.match(percentRe);
+      if (match && (text.includes("[download]") || text.includes("%"))) {
+        const pct = Number(match[1]);
+        emitProgress(sender, pct >= 100 ? "Обработка аудио…" : `Скачивание: ${Math.round(pct)}%`, 5 + pct * 0.85);
+      }
+    };
+
+    const take = (buf) => {
+      for (const line of buf.toString().split(/\r?\n/)) onLine(line);
+    };
+    proc.stdout.on("data", take);
+    proc.stderr.on("data", (buf) => {
+      stderr = (stderr + buf.toString()).slice(-8000);
+      take(buf);
+    });
+    proc.on("close", (code) => {
+      if (child === proc) child = null;
+      resolve({ code, stderr });
+    });
+  });
+}
+
+async function downloadWithRecovery(sender, args, gen) {
+  let result = await spawnDownload(sender, args);
+  const recoveries = [
+    () => true,
+    () => updateYtdlp({ force: true, onStatus: (message) => emitProgress(sender, message, 5) }),
+  ];
+  for (const recover of recoveries) {
+    if (gen !== generation || result.code === 0 || !isReloadError(result.stderr)) break;
+    if (!(await recover()) || gen !== generation) break;
+    emitProgress(sender, "Повторная попытка…", 5);
+    result = await spawnDownload(sender, args);
+  }
+  return result;
 }
 
 export function cancelJob() {
@@ -114,6 +163,7 @@ export function startDownload(sender, payload = {}) {
 
   const args = [
     ...jsRuntimeArgs(),
+    ...proxyArgs(),
     "-f",
     "bestaudio/best",
     "--newline",
@@ -133,32 +183,7 @@ export function startDownload(sender, payload = {}) {
 
   emitProgress(sender, "Скачивание…", 5);
   send(sender, "job-stage", { context: "download", message: "Скачивание файла" });
-  const proc = spawn(sidecarPath("yt-dlp"), args);
-  child = proc;
-  let stderr = "";
-
-  const onLine = (line) => {
-    const text = line.trim();
-    if (!text) return;
-    emitLog(sender, `[download] ${text}`);
-    const match = text.match(percentRe);
-    if (match && (text.includes("[download]") || text.includes("%"))) {
-      const pct = Number(match[1]);
-      emitProgress(sender, pct >= 100 ? "Обработка аудио…" : `Скачивание: ${Math.round(pct)}%`, 5 + pct * 0.85);
-    }
-  };
-
-  const take = (buf) => {
-    for (const line of buf.toString().split(/\r?\n/)) onLine(line);
-  };
-  proc.stdout.on("data", take);
-  proc.stderr.on("data", (buf) => {
-    stderr = (stderr + buf.toString()).slice(-8000);
-    take(buf);
-  });
-
-  proc.on("close", (code) => {
-    if (child === proc) child = null;
+  void downloadWithRecovery(sender, args, gen).then(({ code, stderr }) => {
     const title = readPrintedTitle(dir, videoId);
     if (gen !== generation) return;
     if (code !== 0) {

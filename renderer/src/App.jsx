@@ -20,6 +20,8 @@ export default function App() {
   const [sidecarError, setSidecarError] = useState("");
   const [loggedIn, setLoggedIn] = useState(false);
   const [browser, setBrowser] = useState(null);
+  const [loginStatus, setLoginStatus] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
   const [progress, setProgress] = useState({ message: "", percent: 0 });
   const [result, setResult] = useState(null);
 
@@ -39,6 +41,7 @@ export default function App() {
       window.sampler.on("job-stage", (payload) => {
         if (payload?.message) setProgress((current) => ({ ...current, message: payload.message }));
       }),
+      window.sampler.on("login-status", (payload) => setLoginStatus(payload.message)),
       window.sampler.on("download-done", (payload) => {
         setResult(payload);
         setStep("workspace");
@@ -79,21 +82,20 @@ export default function App() {
   }
 
   async function youtubeLogin() {
+    setLoginBusy(true);
+    setLoginStatus("Запуск…");
+    setUrlError("");
     try {
-      const res = await window.sampler.invoke("start_youtube_login", {
-        verifyUrls: url.trim() ? [url.trim()] : [],
-      });
-      if (res.status === "ok") {
-        setLoggedIn(true);
-        setBrowser(res.browser);
-        setUrlError("");
-        return;
-      }
-      setLoggedIn(false);
+      const res = await window.sampler.invoke("start_youtube_login");
+      setLoggedIn(res.status === "ok");
       setBrowser(res.browser ?? null);
-      setUrlError(res.message ?? "Войдите в YouTube в браузере");
+      setLoginStatus(res.status === "ok" ? `Вход выполнен (${res.browser})` : "");
+      if (res.status !== "ok") setUrlError(res.message);
     } catch (err) {
+      setLoginStatus("");
       setUrlError(String(err));
+    } finally {
+      setLoginBusy(false);
     }
   }
 
@@ -131,6 +133,8 @@ export default function App() {
             url={url}
             error={urlError || sidecarError}
             loggedIn={loggedIn}
+            loginStatus={loginStatus}
+            loginBusy={loginBusy}
             onUrl={setUrl}
             onDownload={beginDownload}
             onLogin={youtubeLogin}
@@ -563,7 +567,7 @@ function Onboarding({ onDone }) {
   );
 }
 
-function UrlStep({ url, error, loggedIn, onUrl, onDownload, onLogin }) {
+function UrlStep({ url, error, loggedIn, loginStatus, loginBusy, onUrl, onDownload, onLogin }) {
   return (
     <section className="step step-centered">
       <div className="step-panel step-panel-narrow">
@@ -584,10 +588,11 @@ function UrlStep({ url, error, loggedIn, onUrl, onDownload, onLogin }) {
           />
         </form>
         <p className="hint">Enter — начать загрузку</p>
-        <button type="button" className="youtube-login-btn" onClick={onLogin}>
+        <button type="button" className="youtube-login-btn" disabled={loginBusy} onClick={onLogin}>
           YouTube login
           <span className={loggedIn ? "youtube-login-check visible" : "youtube-login-check"}>✓</span>
         </button>
+        <p className="login-status">{loginStatus}</p>
         <p className="error">{error}</p>
       </div>
     </section>

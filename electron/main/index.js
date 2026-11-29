@@ -9,6 +9,7 @@ import { logPath, tailLog } from "./log.js";
 import { preloadPlayback, startPlayback, stopPlayback, wirePlayback } from "./playback.js";
 import { computeSourcePeaks } from "./peaks.js";
 import { folderFromDialog, getDownloadsDir, loadSettings, saveSettings } from "./settings.js";
+import { maintainYtdlp } from "./ytdlp-update.js";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -40,8 +41,10 @@ ipcMain.handle("cancel_job", () => {
   cancelJob();
 });
 
-ipcMain.handle("start_youtube_login", (_event, payload = {}) =>
-  startYoutubeLogin(payload.verifyUrls ?? []),
+ipcMain.handle("start_youtube_login", (event) =>
+  startYoutubeLogin((message) => {
+    if (!event.sender.isDestroyed()) event.sender.send("login-status", { message });
+  }),
 );
 
 ipcMain.handle("get_settings", () => loadSettings());
@@ -91,6 +94,7 @@ function createWindow() {
 app.whenReady().then(() => {
   wirePlayback();
   createWindow();
+  void maintainYtdlp();
 });
 
 app.on("before-quit", () => {

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { configDir } from "./settings.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -33,12 +34,22 @@ function binariesDir() {
   return path.join(root, "binaries");
 }
 
-export function sidecarPath(name) {
+const exe = process.platform === "win32" ? ".exe" : "";
+
+export function userYtdlpPath() {
+  return path.join(configDir(), "bin", `yt-dlp${exe}`);
+}
+
+export function bundledSidecarPath(name) {
   const id = triple();
   if (!id) return null;
-  const ext = process.platform === "win32" ? ".exe" : "";
-  const file = path.join(binariesDir(), `${name}-${id}${ext}`);
+  const file = path.join(binariesDir(), `${name}-${id}${exe}`);
   return fs.existsSync(file) ? file : null;
+}
+
+export function sidecarPath(name) {
+  if (name === "yt-dlp" && fs.existsSync(userYtdlpPath())) return userYtdlpPath();
+  return bundledSidecarPath(name);
 }
 
 function runs(file, args) {

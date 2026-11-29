@@ -354,6 +354,13 @@ button:disabled {
   opacity: 1;
 }
 
+.login-status {
+  color: #666;
+  font-size: 11px;
+  margin: 4px 0 0;
+  min-height: 1em;
+}
+
 .hint {
   color: #666;
   font-size: 11px;

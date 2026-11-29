@@ -1,12 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { jsRuntimeArgs, sidecarPath } from "./binaries.js";
-import { cookiesPath, writeLog } from "./log.js";
+import { sidecarPath } from "./binaries.js";
+import { cookiesPath, logPath, writeLog } from "./log.js";
 
 const loginUrl =
   "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F";
-const publicUrl = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
-const minCookies = 25;
+const sessionCookies = new Set(["SAPISID", "__Secure-3PSID"]);
 
 function detectBrowser() {
   for (const [cmd, args] of [
@@ -25,65 +24,52 @@ function detectBrowser() {
   return "chrome";
 }
 
-function extractedCount(text) {
-  const match = text.match(/Extracted (\d+)/);
-  return match ? Number(match[1]) : null;
-}
-
-function runYtdlp(args) {
-  const bin = sidecarPath("yt-dlp");
-  if (!bin) return Promise.reject(new Error("yt-dlp не найден — запустите npm run fetch-binaries"));
-  return new Promise((resolve, reject) => {
-    const proc = spawn(bin, [...jsRuntimeArgs(), ...args]);
-    let text = "";
+function exportBrowserCookies(bin, browser, file) {
+  fs.rmSync(file, { force: true });
+  return new Promise((resolve) => {
+    const proc = spawn(bin, ["--no-update", "--cookies-from-browser", browser, "--cookies", file]);
+    let output = "";
     const take = (buf) => {
-      text += buf.toString();
+      output += buf.toString();
     };
     proc.stdout.on("data", take);
     proc.stderr.on("data", take);
-    proc.on("close", (code) => {
-      writeLog(`[youtube_login] code=${code}`);
-      const count = extractedCount(text);
-      if (count != null && count < minCookies) {
-        reject(new Error(`cookies=${count} — войдите в YouTube в Chrome`));
-        return;
-      }
-      if (code === 0) resolve(text);
-      else reject(new Error(text.trim().split("\n").slice(-6).join("\n") || "login failed"));
+    proc.on("close", () => {
+      writeLog(`[youtube_login] ${output.trim().split("\n").slice(-3).join(" | ")}`);
+      resolve();
     });
   });
 }
 
-export async function startYoutubeLogin(verifyUrls = []) {
+function hasSession(file) {
+  if (!fs.existsSync(file)) return false;
+  const now = Date.now() / 1000;
+  return fs
+    .readFileSync(file, "utf8")
+    .split("\n")
+    .some((line) => {
+      const [domain, , , , expires, name] = line.replace(/^#HttpOnly_/, "").split("\t");
+      return /(youtube|google)\.com$/.test(domain) && sessionCookies.has(name) && (Number(expires) === 0 || Number(expires) > now);
+    });
+}
+
+export async function startYoutubeLogin(onStatus) {
   const bin = sidecarPath("yt-dlp");
   if (!bin) throw new Error("yt-dlp не найден — запустите npm run fetch-binaries");
 
   const browser = detectBrowser();
-  const url = verifyUrls.map((item) => String(item).trim()).find(Boolean) || publicUrl;
-  const probe = ["-j", "--no-playlist", "--no-warnings", url];
   writeLog(`[youtube_login] browser=${browser}`);
-
+  onStatus(`Чтение cookies из ${browser}…`);
   const file = cookiesPath();
-  if (fs.existsSync(file)) {
-    try {
-      await runYtdlp(["--cookies", file, ...probe]);
-      return { status: "ok", browser };
-    } catch {
-      fs.rmSync(file, { force: true });
-      writeLog("[youtube_login] stale cookie cache, retry from browser");
-    }
-  }
+  await exportBrowserCookies(bin, browser, file);
 
-  try {
-    await runYtdlp(["--cookies-from-browser", browser, "--cookies", file, ...probe]);
-    return { status: "ok", browser };
-  } catch (err) {
-    writeLog(`[youtube_login] ${err.message}`);
-    spawn("xdg-open", [loginUrl], { detached: true, stdio: "ignore" }).unref();
-    return {
-      status: "need_login",
-      browser,
-      message: `Войдите в YouTube в Chrome (${browser}) и нажмите «Войти в YouTube» снова`,
-    };
-  }
+  if (hasSession(file)) return { status: "ok", browser };
+
+  onStatus("Вход не найден, открываю YouTube в браузере…");
+  spawn("xdg-open", [loginUrl], { detached: true, stdio: "ignore" }).unref();
+  return {
+    status: "need_login",
+    browser,
+    message: `Войдите в YouTube в ${browser} и нажмите «YouTube login» снова\nЛог: ${logPath()}`,
+  };
 }
