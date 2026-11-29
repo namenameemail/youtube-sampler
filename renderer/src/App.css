@@ -11,3 +11,9 @@
   padding: 0 16px;
   font: 13px sans-serif;
 }
+
+.row {
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px;
+}
