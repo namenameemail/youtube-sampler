@@ -13,12 +13,87 @@ function pathsReady(downloads, samples) {
 export default function App() {
   const [step, setStep] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [url, setUrl] = useState("");
+  const [urlError, setUrlError] = useState("");
+  const [sidecarError, setSidecarError] = useState("");
+  const [loggedIn, setLoggedIn] = useState(false);
+  const [browser, setBrowser] = useState(null);
+  const [progress, setProgress] = useState({ message: "", percent: 0 });
+  const [result, setResult] = useState(null);
 
   useEffect(() => {
     window.sampler.invoke("get_settings").then((settings) => {
       setStep(initialStep(settings));
     });
+    window.sampler.invoke("check_sidecars").then((status) => {
+      if (!status.ytdlp || !status.ffmpeg) {
+        setSidecarError("Нет yt-dlp или ffmpeg — npm run fetch-binaries");
+      }
+    });
+    const offs = [
+      window.sampler.on("job-progress", (payload) => {
+        setProgress({ message: payload.message ?? "", percent: payload.percent ?? 0 });
+      }),
+      window.sampler.on("job-stage", (payload) => {
+        if (payload?.message) setProgress((current) => ({ ...current, message: payload.message }));
+      }),
+      window.sampler.on("download-done", (payload) => {
+        setResult(payload);
+        setStep("workspace");
+      }),
+      window.sampler.on("download-error", (message) => {
+        setUrlError(String(message));
+        setStep("url");
+      }),
+    ];
+    return () => offs.forEach((off) => off());
   }, []);
+
+  async function beginDownload() {
+    const trimmed = url.trim();
+    if (!trimmed) {
+      setUrlError("Введите ссылку на видео");
+      return;
+    }
+    setUrlError("");
+    setResult(null);
+    setProgress({ message: "Запуск…", percent: 0 });
+    setStep("download");
+    try {
+      await window.sampler.invoke("download_youtube_audio", {
+        url: trimmed,
+        download: { use_browser_auth: loggedIn, browser },
+      });
+    } catch (err) {
+      setUrlError(String(err));
+      setStep("url");
+    }
+  }
+
+  async function cancelDownload() {
+    await window.sampler.invoke("cancel_job");
+    setProgress({ message: "", percent: 0 });
+    setStep("url");
+  }
+
+  async function youtubeLogin() {
+    try {
+      const res = await window.sampler.invoke("start_youtube_login", {
+        verifyUrls: url.trim() ? [url.trim()] : [],
+      });
+      if (res.status === "ok") {
+        setLoggedIn(true);
+        setBrowser(res.browser);
+        setUrlError("");
+        return;
+      }
+      setLoggedIn(false);
+      setBrowser(res.browser ?? null);
+      setUrlError(res.message ?? "Войдите в YouTube в браузере");
+    } catch (err) {
+      setUrlError(String(err));
+    }
+  }
 
   if (!step) return null;
 
@@ -49,9 +124,18 @@ export default function App() {
       </header>
       <main>
         {step === "onboarding" && <Onboarding onDone={() => setStep("url")} />}
-        {step === "url" && <UrlStep />}
-        {step === "download" && <EmptyStep title="Загрузка" />}
-        {step === "workspace" && <EmptyStep title="" workspace />}
+        {step === "url" && (
+          <UrlStep
+            url={url}
+            error={urlError || sidecarError}
+            loggedIn={loggedIn}
+            onUrl={setUrl}
+            onDownload={beginDownload}
+            onLogin={youtubeLogin}
+          />
+        )}
+        {step === "download" && <DownloadStep progress={progress} onCancel={cancelDownload} />}
+        {step === "workspace" && <Workspace result={result} />}
       </main>
       {settingsOpen && (
         <SettingsDialog
@@ -63,11 +147,60 @@ export default function App() {
   );
 }
 
-function EmptyStep({ title, workspace }) {
+function DownloadStep({ progress, onCancel }) {
   return (
-    <section className={workspace ? "step step-workspace" : "step step-centered"}>
-      {title ? <h1 className="step-title">{title}</h1> : null}
+    <section className="step step-centered">
+      <div className="step-panel step-panel-narrow">
+        <h1 className="step-title">Загрузка</h1>
+        <div className="progress-wrap">
+          <p className="progress-msg">{progress.message}</p>
+          <progress value={progress.percent} max="100" />
+        </div>
+        <div className="row step-actions">
+          <button type="button" className="secondary" onClick={onCancel}>
+            Отмена
+          </button>
+        </div>
+        <LogDetails />
+      </div>
     </section>
+  );
+}
+
+function Workspace({ result }) {
+  return (
+    <section className="step step-workspace">
+      {result && (
+        <>
+          <p className="hint">{result.title}</p>
+          <p className="hint">{result.source_path}</p>
+        </>
+      )}
+      <LogDetails />
+    </section>
+  );
+}
+
+function LogDetails() {
+  const [file, setFile] = useState("");
+  const [text, setText] = useState("");
+
+  async function load() {
+    setText(await window.sampler.invoke("get_sampler_log_tail", 120));
+  }
+
+  useEffect(() => {
+    window.sampler.invoke("get_sampler_log_path").then(setFile);
+    return window.sampler.on("job-log", () => {
+      load();
+    });
+  }, []);
+
+  return (
+    <details className="log-wrap" onToggle={(e) => e.target.open && load()}>
+      <summary>Лог ({file})</summary>
+      <pre>{text}</pre>
+    </details>
   );
 }
 
@@ -136,25 +269,32 @@ function Onboarding({ onDone }) {
   );
 }
 
-function UrlStep() {
+function UrlStep({ url, error, loggedIn, onUrl, onDownload, onLogin }) {
   return (
     <section className="step step-centered">
       <div className="step-panel step-panel-narrow">
         <h1 className="step-title">Ссылка на видео</h1>
-        <input
-          type="url"
-          className="url-input"
-          placeholder="https://www.youtube.com/watch?v=…"
-          autoFocus
-          onKeyDown={(e) => {
-            if (e.key === "Enter") e.preventDefault();
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onDownload();
           }}
-        />
+        >
+          <input
+            type="url"
+            className="url-input"
+            placeholder="https://www.youtube.com/watch?v=…"
+            autoFocus
+            value={url}
+            onChange={(e) => onUrl(e.target.value)}
+          />
+        </form>
         <p className="hint">Enter — начать загрузку</p>
-        <button type="button" className="youtube-login-btn">
+        <button type="button" className="youtube-login-btn" onClick={onLogin}>
           YouTube login
+          <span className={loggedIn ? "youtube-login-check visible" : "youtube-login-check"}>✓</span>
         </button>
-        <p className="error"></p>
+        <p className="error">{error}</p>
       </div>
     </section>
   );

@@ -178,8 +178,20 @@ button:disabled {
 }
 
 .youtube-login-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   background: #bcbcbc;
   font-size: 11px;
+}
+
+.youtube-login-check {
+  font-weight: bold;
+  opacity: 0;
+}
+
+.youtube-login-check.visible {
+  opacity: 1;
 }
 
 .hint {
@@ -188,11 +200,54 @@ button:disabled {
   margin: 2px 0 6px;
 }
 
+.progress-wrap {
+  margin-top: 4px;
+}
+
+.progress-msg {
+  margin: 0 0 2px;
+  min-height: 1em;
+  font-size: 11px;
+  color: #555;
+}
+
+progress {
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: 1px solid #a8a8a8;
+  background: #e8e8e8;
+}
+
+progress::-webkit-progress-bar {
+  background: #e8e8e8;
+}
+
+progress::-webkit-progress-value {
+  background: #888;
+}
+
+.log-wrap {
+  margin-top: 12px;
+  font-size: 11px;
+}
+
+.log-wrap pre {
+  max-height: 120px;
+  overflow: auto;
+  background: #e8e8e8;
+  padding: 4px;
+  border: 1px solid #a8a8a8;
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
 .error {
   color: #8b0000;
   margin: 4px 0;
   min-height: 1em;
   font-size: 12px;
+  white-space: pre-wrap;
 }
 
 .settings-modal {

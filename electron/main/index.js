@@ -1,14 +1,33 @@
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkSidecars } from "./binaries.js";
+import { cancelJob, startDownload } from "./download.js";
+import { startYoutubeLogin } from "./login.js";
+import { logPath, tailLog } from "./log.js";
 import { folderFromDialog, getDownloadsDir, loadSettings, saveSettings } from "./settings.js";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 
-ipcMain.handle("ping", (event) => {
-  event.sender.send("job-progress", { message: "ready" });
-  return "ok";
+ipcMain.handle("ping", () => "ok");
+
+ipcMain.handle("check_sidecars", () => checkSidecars());
+
+ipcMain.handle("get_sampler_log_path", () => logPath());
+
+ipcMain.handle("get_sampler_log_tail", (_event, lines) => tailLog(Number(lines) || 120));
+
+ipcMain.handle("download_youtube_audio", (event, payload) => {
+  startDownload(event.sender, payload);
 });
+
+ipcMain.handle("cancel_job", () => {
+  cancelJob();
+});
+
+ipcMain.handle("start_youtube_login", (_event, payload = {}) =>
+  startYoutubeLogin(payload.verifyUrls ?? []),
+);
 
 ipcMain.handle("get_settings", () => loadSettings());
 
@@ -55,6 +74,10 @@ function createWindow() {
 }
 
 app.whenReady().then(createWindow);
+
+app.on("before-quit", () => {
+  cancelJob();
+});
 
 app.on("window-all-closed", () => {
   app.quit();
