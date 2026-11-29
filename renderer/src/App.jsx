@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import Overview from "./Overview.jsx";
 import "./App.css";
 
 export function initialStep(settings) {
@@ -170,12 +171,8 @@ function DownloadStep({ progress, onCancel }) {
 function Workspace({ result }) {
   return (
     <section className="step step-workspace">
-      {result && (
-        <>
-          <p className="hint">{result.title}</p>
-          <p className="hint">{result.source_path}</p>
-          <p className="hint">{result.duration_ms} мс</p>
-        </>
+      {result?.source_path && (
+        <Overview title={result.title} sourcePath={result.source_path} durationMs={result.duration_ms} />
       )}
       <LogDetails />
     </section>

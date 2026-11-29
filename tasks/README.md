@@ -11,7 +11,7 @@
 | 05 | [05-download.md](done/05-download.md) | 04 |
 | 06 | [06-wav-cache.md](done/06-wav-cache.md) | 05 |
 | 07 | [07-native-peaks.md](done/07-native-peaks.md) | 02 |
-| 08 | [08-wavesurfer.md](08-wavesurfer.md) | 06, 07 |
+| 08 | [08-wavesurfer.md](done/08-wavesurfer.md) | 06, 07 |
 | 09 | [09-analyze.md](09-analyze.md) | 06, 07 |
 | 10 | [10-samples.md](10-samples.md) | 09 |
 | 11 | [11-playback.md](11-playback.md) | 07 |

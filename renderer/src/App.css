@@ -112,6 +112,99 @@ main {
   overflow-y: auto;
 }
 
+.source-waveform-wrap {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #a8a8a8;
+}
+
+.waveform-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.overview-stage {
+  position: relative;
+  margin: 0 -8px;
+}
+
+.overview-stage:not(.ready) .overview-waveform {
+  cursor: wait;
+  pointer-events: none;
+}
+
+.overview-waveform {
+  width: 100%;
+  min-height: 120px;
+  background: #b8b8b8;
+  border-radius: 2px;
+  overflow: hidden;
+  scrollbar-width: none;
+  overscroll-behavior: none;
+}
+
+.overview-waveform,
+.overview-waveform * {
+  overscroll-behavior-x: none;
+}
+
+.overview-waveform::-webkit-scrollbar,
+.overview-waveform *::-webkit-scrollbar {
+  display: none;
+}
+
+.overview-stage.ready .overview-waveform {
+  cursor: grab;
+}
+
+.overview-waveform::part(region) {
+  font-size: 11px;
+  font-weight: bold;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.overview-waveform::part(analyze) {
+  z-index: 10;
+  pointer-events: auto;
+}
+
+.overview-preloader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(184, 184, 184, 0.88);
+  z-index: 10;
+}
+
+.overview-stage.ready .overview-preloader {
+  display: none;
+}
+
+.overview-preloader-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid #888;
+  border-top-color: #222;
+  border-radius: 50%;
+  animation: overview-spin 0.7s linear infinite;
+}
+
+.overview-preloader-text {
+  font-size: 13px;
+  color: #333;
+}
+
+@keyframes overview-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .step-actions {
   margin-top: 16px;
   justify-content: center;
