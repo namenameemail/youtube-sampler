@@ -1,0 +1,7 @@
+.title {
+  margin: 0;
+  padding: 12px 16px;
+  font: 600 14px sans-serif;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
