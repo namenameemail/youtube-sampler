@@ -7,6 +7,8 @@ import { defaultSelection } from "./range-utils.js";
 const REGION_ANALYZE = "analyze";
 const REGION_ANALYZED = "analyzed-";
 const REGION_SEGMENT = "seg-";
+const REGION_PLAYHEAD = "playhead";
+const REGION_SCRUB = "scrub-start";
 const MIN_SELECT_SEC = 0.05;
 const ZOOM_MAX = 20000;
 const ZOOM_SENSITIVITY = 0.0018;
@@ -24,13 +26,16 @@ function formatTime(ms) {
 }
 
 const Overview = forwardRef(function Overview(
-  { title, sourcePath, durationMs, segments = [], analyzedRanges = [] },
+  { title, sourcePath, durationMs, segments = [], analyzedRanges = [], onShiftScrub, onSegmentHold },
   ref,
 ) {
   const containerRef = useRef(null);
   const apiRef = useRef({});
+  const holdRef = useRef({});
   const [ready, setReady] = useState(false);
+  const [status, setStatus] = useState("Построение вейвформы…");
   const [error, setError] = useState("");
+  holdRef.current = { onShiftScrub, onSegmentHold };
 
   useImperativeHandle(ref, () => ({
     getSelection: () => apiRef.current.getSelection?.() ?? { startMs: 0, endMs: 0 },
@@ -47,6 +52,7 @@ const Overview = forwardRef(function Overview(
     let zoomCleanup = null;
     let panCleanup = null;
     let selectCleanup = null;
+    let holdCleanup = null;
     let refreshTimer = 0;
     let refreshing = false;
     let currentBuckets = 0;
@@ -54,7 +60,7 @@ const Overview = forwardRef(function Overview(
     let fixing = false;
     let selecting = false;
     let allowed = false;
-    const overlays = { segments, analyzedRanges };
+    const overlays = { segments, analyzedRanges, playingIndex: null };
 
     const scrollEl = () => ws?.getWrapper()?.parentElement ?? null;
     const duration = () => ws?.getDuration() || 0;
@@ -136,11 +142,12 @@ const Overview = forwardRef(function Overview(
       });
       const colors = ["rgba(80, 80, 80, 0.2)", "rgba(100, 100, 100, 0.2)", "rgba(60, 60, 60, 0.2)"];
       for (const segment of overlays.segments) {
+        const active = segment.index === overlays.playingIndex;
         regions.addRegion({
           id: `${REGION_SEGMENT}${segment.index}`,
           start: segment.start_ms / 1000,
           end: segment.end_ms / 1000,
-          color: colors[segment.index % colors.length],
+          color: active ? "rgba(40, 40, 40, 0.45)" : colors[segment.index % colors.length],
           drag: false,
           resize: false,
           content: `#${segment.index + 1}`,
@@ -150,11 +157,38 @@ const Overview = forwardRef(function Overview(
       raiseAnalyze();
     }
 
+    function placeMarker(id, ms, color) {
+      removeRegion(id);
+      if (ms == null || !regions) return;
+      const length = duration() || durationMs / 1000;
+      if (!length) return;
+      const start = Math.max(0, Math.min(length, ms / 1000));
+      const width = Math.max(0.02, length / 2000);
+      regions.addRegion({
+        id,
+        start,
+        end: Math.min(length, start + width),
+        color,
+        drag: false,
+        resize: false,
+      });
+      paintUnder(findRegion(id));
+    }
+
     apiRef.current.getSelection = selectionMs;
     apiRef.current.setOverlays = (next) => {
       overlays.segments = next?.segments ?? [];
       overlays.analyzedRanges = next?.analyzedRanges ?? [];
       if (regions) drawOverlays();
+    };
+    apiRef.current.setPlayback = ({ playheadMs, scrubMs, playingIndex }) => {
+      if (!regions) return;
+      if (playingIndex !== overlays.playingIndex) {
+        overlays.playingIndex = playingIndex ?? null;
+        drawOverlays();
+      }
+      placeMarker(REGION_PLAYHEAD, playheadMs, "rgba(17, 17, 17, 0.85)");
+      placeMarker(REGION_SCRUB, scrubMs, "rgba(200, 150, 10, 0.9)");
     };
 
     function selectionMs() {
@@ -361,6 +395,23 @@ const Overview = forwardRef(function Overview(
       };
     }
 
+    function attachHold() {
+      holdCleanup?.();
+      const onDown = (event) => {
+        if (event.button !== 0 || !allowed || !event.shiftKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const ms = Math.round(clientXToSec(event.clientX) * 1000);
+        const segment = overlays.segments.find(
+          (item) => item.file_path && ms >= item.start_ms && ms <= item.end_ms,
+        );
+        if (segment) holdRef.current.onSegmentHold?.(segment);
+        else if (ms < durationMs - 20) holdRef.current.onShiftScrub?.(ms);
+      };
+      container.addEventListener("mousedown", onDown, true);
+      holdCleanup = () => container.removeEventListener("mousedown", onDown, true);
+    }
+
     regions = RegionsPlugin.create();
     ws = WaveSurfer.create({
       container,
@@ -402,6 +453,8 @@ const Overview = forwardRef(function Overview(
     const load = async () => {
       setReady(false);
       setError("");
+      setStatus("Построение вейвформы…");
+      let phase = "wave";
       try {
         const buckets = peakBuckets(durationMs);
         const peaks = await window.sampler.invoke("compute_source_peaks", {
@@ -422,16 +475,24 @@ const Overview = forwardRef(function Overview(
           ws.zoom(view.clientWidth / length);
           view.scrollLeft = 0;
         }
-        allowed = true;
         const initial = defaultSelection(durationMs);
         setSelection(initial.startMs, initial.endMs);
         drawOverlays();
         attachZoom();
         attachPan();
         attachSelect();
+        attachHold();
+        phase = "playback";
+        if (alive) setStatus("Подготовка воспроизведения…");
+        await window.sampler.invoke("preload_playback", { path: sourcePath });
+        if (!alive) return;
+        allowed = true;
+        findRegion(REGION_ANALYZE)?.setOptions({ drag: true, resize: true });
         setReady(true);
       } catch (err) {
-        if (alive) setError(String(err.message || err));
+        if (!alive) return;
+        setError(String(err.message || err));
+        setStatus(phase === "playback" ? "Ошибка подготовки" : "Ошибка вейвформы");
       }
     };
     load();
@@ -443,6 +504,7 @@ const Overview = forwardRef(function Overview(
       zoomCleanup?.();
       panCleanup?.();
       selectCleanup?.();
+      holdCleanup?.();
       ws.destroy();
     };
   }, [sourcePath, durationMs]);
@@ -460,10 +522,10 @@ const Overview = forwardRef(function Overview(
         <div ref={containerRef} className="overview-waveform" />
         <div className="overview-preloader">
           <span className="overview-preloader-spinner" />
-          <span className="overview-preloader-text">{error ? "Ошибка вейвформы" : "Построение вейвформы…"}</span>
+          <span className="overview-preloader-text">{status}</span>
         </div>
       </div>
-      <p className="hint">Колёсико — зум, перетаскивание — пан · Ctrl+перетаскивание — выделение</p>
+      <p className="hint">Колёсико — зум, перетаскивание — пан · Ctrl+перетаскивание — выделение · Shift+удержание — прослушивание</p>
       <p className="error">{error}</p>
     </div>
   );

@@ -137,7 +137,9 @@ export default function App() {
           />
         )}
         {step === "download" && <DownloadStep progress={progress} onCancel={cancelDownload} />}
-        {step === "workspace" && <Workspace result={result} url={url} />}
+        {step === "workspace" && (
+          <Workspace result={result} url={url} onNewVideo={() => { setResult(null); setStep("url"); }} />
+        )}
       </main>
       {settingsOpen && (
         <SettingsDialog
@@ -169,7 +171,7 @@ function DownloadStep({ progress, onCancel }) {
   );
 }
 
-function Workspace({ result, url }) {
+function Workspace({ result, url, onNewVideo }) {
   const overviewRef = useRef(null);
   const [segments, setSegments] = useState(result?.segments ?? []);
   const [analyzedRanges, setAnalyzedRanges] = useState(result?.analyzed_ranges ?? []);
@@ -178,14 +180,83 @@ function Workspace({ result, url }) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
+  const [playingIndex, setPlayingIndex] = useState(null);
+  const holdRef = useRef({ kind: null, token: 0, base: 0 });
+  const visualRef = useRef({ playheadMs: null, scrubMs: null, playingIndex: null });
+
+  function paint(next) {
+    visualRef.current = { ...visualRef.current, ...next };
+    overviewRef.current?.setPlayback?.(visualRef.current);
+    if (Object.prototype.hasOwnProperty.call(next, "playingIndex")) setPlayingIndex(next.playingIndex);
+  }
+
+  function stopHold() {
+    holdRef.current.token += 1;
+    holdRef.current.kind = null;
+    paint({ playheadMs: null, scrubMs: null, playingIndex: null });
+    window.sampler.invoke("stop_playback").catch(() => {});
+  }
+
+  const stopRef = useRef(stopHold);
+  stopRef.current = stopHold;
+
+  function startScrub(ms) {
+    stopHold();
+    const token = ++holdRef.current.token;
+    holdRef.current.kind = "scrub";
+    holdRef.current.base = 0;
+    paint({ playheadMs: ms, scrubMs: ms, playingIndex: null });
+    window.sampler.invoke("start_playback", { path: result.source_path, startMs: ms }).catch((err) => {
+      if (holdRef.current.token !== token) return;
+      stopHold();
+      setError(String(err.message || err));
+    });
+  }
+
+  function startSegment(segment) {
+    if (!segment?.file_path) return;
+    stopHold();
+    const token = ++holdRef.current.token;
+    holdRef.current.kind = "segment";
+    holdRef.current.base = segment.start_ms;
+    paint({ playheadMs: segment.start_ms, scrubMs: null, playingIndex: segment.index });
+    window.sampler.invoke("start_playback", { path: segment.file_path, startMs: 0 }).catch((err) => {
+      if (holdRef.current.token !== token) return;
+      stopHold();
+      setError(String(err.message || err));
+    });
+  }
 
   useEffect(() => {
+    stopRef.current();
     setSegments(result?.segments ?? []);
     setAnalyzedRanges(result?.analyzed_ranges ?? []);
     setOutputDir(result?.samples_output_dir ?? "");
     setError("");
     setProgress("");
   }, [result]);
+
+  useEffect(() => {
+    const offTick = window.sampler.on("playback-tick", (payload) => {
+      if (!holdRef.current.kind) return;
+      const ms = Number(payload?.ms);
+      if (!Number.isFinite(ms)) return;
+      paint({ playheadMs: holdRef.current.base + ms });
+    });
+    const offEnd = window.sampler.on("playback-ended", () => {
+      if (holdRef.current.kind) stopRef.current();
+    });
+    const up = (event) => {
+      if (event.button === 0 && holdRef.current.kind) stopRef.current();
+    };
+    window.addEventListener("mouseup", up);
+    return () => {
+      offTick();
+      offEnd();
+      window.removeEventListener("mouseup", up);
+      stopRef.current();
+    };
+  }, []);
 
   useEffect(() => {
     return window.sampler.on("job-progress", (payload) => {
@@ -237,6 +308,8 @@ function Workspace({ result, url }) {
           durationMs={result.duration_ms}
           segments={segments}
           analyzedRanges={analyzedRanges}
+          onShiftScrub={startScrub}
+          onSegmentHold={startSegment}
         />
       )}
       <fieldset className="detect-mode">
@@ -268,6 +341,16 @@ function Workspace({ result, url }) {
         >
           Отмена
         </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            stopHold();
+            onNewVideo();
+          }}
+        >
+          Другое видео
+        </button>
       </form>
       {progress && (
         <div className="progress-wrap">
@@ -283,7 +366,15 @@ function Workspace({ result, url }) {
           </p>
           <div className="segments-grid">
             {segments.map((segment) => (
-              <SegmentCard key={segment.index} segment={segment} />
+              <SegmentCard
+                key={segment.index}
+                segment={segment}
+                playing={playingIndex === segment.index}
+                onHoldStart={startSegment}
+                onHoldEnd={() => {
+                  if (holdRef.current.kind === "segment") stopHold();
+                }}
+              />
             ))}
           </div>
         </section>
@@ -321,7 +412,7 @@ function formatSpan(ms) {
   return minutes > 0 ? `${minutes}:${rest.padStart(4, "0")}` : `${rest} с`;
 }
 
-function SegmentCard({ segment }) {
+function SegmentCard({ segment, playing, onHoldStart, onHoldEnd }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -340,7 +431,7 @@ function SegmentCard({ segment }) {
     const mid = height / 2;
     const half = mid * 0.96;
     const step = peaks.length > 1 ? width / (peaks.length - 1) : 0;
-    ctx.strokeStyle = "#444";
+    ctx.strokeStyle = playing ? "#1a1a1a" : "#444";
     ctx.lineWidth = 1;
     ctx.beginPath();
     peaks.forEach((value, index) => {
@@ -358,10 +449,20 @@ function SegmentCard({ segment }) {
       else ctx.lineTo(x, mid + amp);
     });
     ctx.stroke();
-  }, [segment]);
+  }, [segment, playing]);
 
   return (
-    <article className="segment-card">
+    <article
+      className={playing ? "segment-card playing" : "segment-card"}
+      onMouseDown={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        onHoldStart(segment);
+      }}
+      onMouseLeave={() => {
+        if (playing) onHoldEnd();
+      }}
+    >
       <div className="segment-header">
         <span className="segment-num">#{segment.index + 1}</span>
         <span className="segment-time">
@@ -369,7 +470,7 @@ function SegmentCard({ segment }) {
         </span>
         <span className="segment-dur">{formatSpan(segment.duration_ms ?? segment.end_ms - segment.start_ms)}</span>
       </div>
-      <canvas ref={canvasRef} className="waveform-canvas" />
+      <canvas ref={canvasRef} className="waveform-canvas" title="Удерживайте для воспроизведения" />
     </article>
   );
 }

@@ -15,7 +15,7 @@
 | 09 | [09-analyze.md](done/09-analyze.md) | 06, 07 |
 | 10 | [10-samples.md](done/10-samples.md) | 09 |
 | 11 | [11-playback.md](done/11-playback.md) | 07 |
-| 12 | [12-hold-playback-ui.md](12-hold-playback-ui.md) | 08, 10, 11 |
+| 12 | [12-hold-playback-ui.md](done/12-hold-playback-ui.md) | 08, 10, 11 |
 | 13 | [13-retire-tauri.md](13-retire-tauri.md) | 12 |
 
 07 можно делать параллельно с 03–06. 11 — параллельно с 08–10, после 07.

@@ -243,6 +243,13 @@ main {
   border-right: 1px solid #a8a8a8;
   border-bottom: 1px solid #a8a8a8;
   padding: 6px;
+  cursor: pointer;
+}
+
+.segment-card.playing {
+  background: #c8c8c8;
+  outline: 1px solid #666;
+  outline-offset: -1px;
 }
 
 .segment-header {
