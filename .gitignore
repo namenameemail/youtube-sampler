@@ -5,6 +5,6 @@ dist
 !.vscode/extensions.json
 .idea
 .DS_Store
-src-tauri/binaries/
+binaries/
 electron/native/build/
 build-logs/

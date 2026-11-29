@@ -6,19 +6,25 @@ import { fileURLToPath } from "node:url";
 import { getDownloadsDir, loadSettings } from "./settings.js";
 
 const require = createRequire(import.meta.url);
-const addonPath = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../native/build/Release/peaks.node",
-);
+
+function addonFile() {
+  const built = path.join(path.dirname(fileURLToPath(import.meta.url)), "../native/build/Release/peaks.node");
+  const unpacked = built.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+  return fs.existsSync(unpacked) ? unpacked : built;
+}
 
 const minBuckets = 8192;
 const maxBuckets = 65536;
 
-let addon;
+let loaded;
+
+export function addon() {
+  if (!loaded) loaded = require(addonFile());
+  return loaded;
+}
 
 function native() {
-  if (!addon) addon = require(addonPath);
-  return addon;
+  return addon();
 }
 
 export function peakBuckets(durationMs) {

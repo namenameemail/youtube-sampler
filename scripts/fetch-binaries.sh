@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="$ROOT/src-tauri/binaries"
+BIN="$ROOT/binaries"
 mkdir -p "$BIN"
 
 fetch_ytdlp() {

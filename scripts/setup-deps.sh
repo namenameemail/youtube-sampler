@@ -19,10 +19,6 @@ need_cmd() {
 }
 
 host_triple() {
-  if need_cmd rustc; then
-    rustc -vV | sed -n 's/^host: //p'
-    return
-  fi
   local arch os
   arch="$(uname -m)"
   os="$(uname -s)"
@@ -44,22 +40,6 @@ brew_installed() {
   brew list "$1" &>/dev/null
 }
 
-ensure_rust() {
-  if need_cmd rustc && need_cmd cargo; then
-    log_skip "rust $(rustc --version | cut -d' ' -f2)"
-    return
-  fi
-  log_need "rust"
-  if ! need_cmd curl; then
-    log_err "curl required to install rustup"
-    exit 1
-  fi
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-  # shellcheck disable=SC1091
-  source "$HOME/.cargo/env"
-  log_ok "rust $(rustc --version | cut -d' ' -f2)"
-}
-
 ensure_node() {
   if need_cmd node && need_cmd npm; then
     log_skip "node $(node --version)"
@@ -77,37 +57,14 @@ ensure_node() {
   exit 1
 }
 
-ensure_vendor_wavesurfer() {
-  local dest="src/vendor/wavesurfer"
-  local plugins="$dest/plugins"
-  if [[ -f "$dest/wavesurfer.esm.js" && -f "$plugins/regions.esm.js" ]]; then
-    log_skip "wavesurfer vendor"
-    return
-  fi
-  if [[ ! -d node_modules/wavesurfer.js/dist ]]; then
-    log_need "npm install (wavesurfer.js)"
-    npm install
-  fi
-  log_need "vendor wavesurfer.js"
-  mkdir -p "$plugins"
-  cp node_modules/wavesurfer.js/dist/wavesurfer.esm.js "$dest/"
-  cp node_modules/wavesurfer.js/dist/plugins/regions.esm.js \
-     node_modules/wavesurfer.js/dist/plugins/hover.esm.js \
-     node_modules/wavesurfer.js/dist/plugins/zoom.esm.js \
-     "$plugins/"
-  log_ok "wavesurfer vendor"
-}
-
 ensure_npm_deps() {
-  if [[ -d node_modules/@tauri-apps/cli && -d node_modules/wavesurfer.js ]]; then
+  if [[ -d node_modules/electron && -d node_modules/wavesurfer.js ]]; then
     log_skip "npm dependencies"
-    ensure_vendor_wavesurfer
     return
   fi
   log_need "npm install"
   npm install
   log_ok "npm dependencies"
-  ensure_vendor_wavesurfer
 }
 
 ensure_sidecars() {
@@ -118,8 +75,8 @@ ensure_sidecars() {
     exit 1
   fi
 
-  ytdlp="src-tauri/binaries/yt-dlp-$triple"
-  ffmpeg="src-tauri/binaries/ffmpeg-$triple"
+  ytdlp="binaries/yt-dlp-$triple"
+  ffmpeg="binaries/ffmpeg-$triple"
 
   if [[ -f "$ytdlp" && -x "$ytdlp" && -f "$ffmpeg" && -x "$ffmpeg" ]]; then
     log_skip "sidecars ($triple)"
@@ -136,36 +93,19 @@ ensure_linux_apt() {
     build-essential
     curl
     wget
-    file
-    libssl-dev
     pkg-config
-    patchelf
+    python3
     unzip
-    libwebkit2gtk-4.1-dev
-    libjavascriptcoregtk-4.1-dev
-    librsvg2-dev
-    python3-secretstorage
   )
 
-  if deb_installed libayatana-appindicator3-dev; then
-    :
-  elif deb_installed libappindicator3-dev; then
-    :
-  else
-    pkgs+=(libayatana-appindicator3-dev)
-  fi
-
   if ! need_cmd apt-get; then
-    log_err "apt-get not found; install Tauri Linux deps manually: https://tauri.app/start/prerequisites/"
+    log_err "apt-get not found"
     exit 1
   fi
 
   local missing=()
   for pkg in "${pkgs[@]}"; do
     if deb_installed "$pkg"; then
-      continue
-    fi
-    if [[ "$pkg" == "libayatana-appindicator3-dev" ]] && deb_installed libappindicator3-dev; then
       continue
     fi
     missing+=("$pkg")
@@ -182,18 +122,7 @@ ensure_linux_apt() {
     exit 1
   fi
   sudo apt-get update -qq
-  if ! sudo apt-get install -y "${missing[@]}"; then
-    if [[ " ${missing[*]} " == *" libayatana-appindicator3-dev "* ]]; then
-      log_need "retry with libappindicator3-dev"
-      local alt=()
-      for pkg in "${missing[@]}"; do
-        [[ "$pkg" == "libayatana-appindicator3-dev" ]] && alt+=(libappindicator3-dev) || alt+=("$pkg")
-      done
-      sudo apt-get install -y "${alt[@]}"
-    else
-      exit 1
-    fi
-  fi
+  sudo apt-get install -y "${missing[@]}"
   log_ok "apt packages"
 }
 
@@ -225,8 +154,6 @@ ensure_macos_brew() {
     exit 1
   fi
 
-  echo "Tauri macOS deps (webkit etc.) are usually resolved on first 'npm run tauri build'."
-  echo "If build fails, see https://tauri.app/start/prerequisites/"
 }
 
 main() {
@@ -242,7 +169,7 @@ main() {
       ensure_macos_brew
       ;;
     MINGW*|MSYS*|CYGWIN*)
-      log_err "On Windows run build-windows.cmd instead of setup-deps.sh"
+      log_err "setup-deps.sh supports Linux and macOS"
       exit 1
       ;;
     *)
@@ -251,14 +178,13 @@ main() {
       ;;
   esac
 
-  ensure_rust
   ensure_node
   ensure_npm_deps
   ensure_sidecars
 
   echo
   log_ok "ready"
-  echo "next: npm run tauri dev"
+  echo "next: npm run dev"
 }
 
 main "$@"

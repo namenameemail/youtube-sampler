@@ -27,11 +27,17 @@ export function jsRuntimeArgs() {
   return [];
 }
 
+function binariesDir() {
+  const packaged = path.join(process.resourcesPath || "", "binaries");
+  if (process.resourcesPath && fs.existsSync(packaged)) return packaged;
+  return path.join(root, "binaries");
+}
+
 export function sidecarPath(name) {
   const id = triple();
   if (!id) return null;
   const ext = process.platform === "win32" ? ".exe" : "";
-  const file = path.join(root, "src-tauri", "binaries", `${name}-${id}${ext}`);
+  const file = path.join(binariesDir(), `${name}-${id}${ext}`);
   return fs.existsSync(file) ? file : null;
 }
 

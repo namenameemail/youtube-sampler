@@ -6,20 +6,16 @@
   "main": "electron/main/index.js",
   "scripts": {
     "dev": "concurrently -k -n vite,electron \"vite --config renderer/vite.config.js\" \"wait-on http://127.0.0.1:5174 && VITE_DEV_SERVER_URL=http://127.0.0.1:5174 electron . --no-sandbox\"",
-    "tauri": "tauri",
     "setup": "bash scripts/setup-deps.sh",
     "fetch-binaries": "bash scripts/fetch-binaries.sh",
     "rebuild:native": "npm_config_runtime=electron npm_config_target=$(node -p \"require('electron/package.json').version\") npm_config_arch=$(node -p process.arch) npm_config_target_arch=$(node -p process.arch) npm_config_disturl=https://electronjs.org/headers node-gyp rebuild --directory electron/native",
-    "fetch-binaries:win": "powershell -ExecutionPolicy Bypass -File scripts/fetch-binaries.ps1",
-    "build": "npm run fetch-binaries && npm run tauri build",
-    "build:macos": "bash scripts/build-macos.sh",
-    "build:windows": "powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1"
+    "build": "npm run rebuild:native && vite build --config renderer/vite.config.js && electron-builder --dir"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2",
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
     "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "node-addon-api": "^8.9.2",
     "node-gyp": "^12.4.0",
     "vite": "^8.4.0",
@@ -29,5 +25,35 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "wavesurfer.js": "^7.12.11"
+  },
+  "build": {
+    "appId": "app.youtube-sampler",
+    "productName": "YouTube Sampler",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "!electron/native/**/*.{cpp,h,gyp,o}",
+      "!electron/native/build/**",
+      "electron/native/build/Release/*.node",
+      "renderer/dist/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "electron/native/build/Release/*.node"
+    ],
+    "extraResources": [
+      {
+        "from": "binaries",
+        "to": "binaries"
+      }
+    ],
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "category": "Audio"
+    }
   }
 }
