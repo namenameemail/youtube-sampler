@@ -6,6 +6,7 @@ import { checkSidecars } from "./binaries.js";
 import { cancelJob, startDownload } from "./download.js";
 import { startYoutubeLogin } from "./login.js";
 import { logPath, tailLog } from "./log.js";
+import { preloadPlayback, startPlayback, stopPlayback, wirePlayback } from "./playback.js";
 import { computeSourcePeaks } from "./peaks.js";
 import { folderFromDialog, getDownloadsDir, loadSettings, saveSettings } from "./settings.js";
 
@@ -22,6 +23,12 @@ ipcMain.handle("get_sampler_log_tail", (_event, lines) => tailLog(Number(lines) 
 ipcMain.handle("compute_source_peaks", (_event, payload = {}) =>
   computeSourcePeaks(payload.path, payload.buckets),
 );
+
+ipcMain.handle("preload_playback", (_event, payload = {}) => preloadPlayback(payload.path));
+
+ipcMain.handle("start_playback", (_event, payload = {}) => startPlayback(payload.path, payload.startMs));
+
+ipcMain.handle("stop_playback", () => stopPlayback());
 
 ipcMain.handle("analyze_youtube_audio", (event, payload) => analyzeAudio(event.sender, payload));
 
@@ -81,10 +88,14 @@ function createWindow() {
   win.loadFile(path.join(dir, "../../renderer/dist/index.html"));
 }
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  wirePlayback();
+  createWindow();
+});
 
 app.on("before-quit", () => {
   cancelJob();
+  stopPlayback();
 });
 
 app.on("window-all-closed", () => {

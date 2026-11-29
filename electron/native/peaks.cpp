@@ -234,9 +234,12 @@ Napi::Value detectOnsets(const Napi::CallbackInfo& info) {
 
 }  // namespace
 
+void registerPlayback(Napi::Env env, Napi::Object exports);
+
 Napi::Object init(Napi::Env env, Napi::Object exports) {
   exports.Set("computePeaks", Napi::Function::New(env, computePeaks));
   exports.Set("detectOnsets", Napi::Function::New(env, detectOnsets));
+  registerPlayback(env, exports);
   return exports;
 }
 
