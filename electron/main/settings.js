@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 export function configDir() {
+  if (process.env.YOUTUBE_SAMPLER_DIR) return process.env.YOUTUBE_SAMPLER_DIR;
   const home = process.env.HOME;
   if (home) return path.join(home, ".config", "youtube-sampler");
   return path.join(os.tmpdir(), "youtube-sampler");

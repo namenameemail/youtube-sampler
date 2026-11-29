@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 function logFile() {
-  const dir = path.join(os.tmpdir(), "youtube-sampler");
+  const dir = process.env.YOUTUBE_SAMPLER_DIR || path.join(os.tmpdir(), "youtube-sampler");
   fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, "sampler.log");
 }

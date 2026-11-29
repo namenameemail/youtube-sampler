@@ -62,17 +62,23 @@ export function checkSavedLogin() {
   return { status: "expired" };
 }
 
-export async function startYoutubeLogin(onStatus) {
+export async function exportSessionCookies(file, onBrowser) {
   const bin = sidecarPath("yt-dlp");
   if (!bin) throw new Error("yt-dlp не найден — запустите npm run fetch-binaries");
 
   const browser = detectBrowser();
   writeLog(`[youtube_login] browser=${browser}`);
-  onStatus(`Чтение cookies из ${browser}…`);
-  const file = cookiesPath();
+  onBrowser?.(browser);
   await exportBrowserCookies(bin, browser, file);
+  return { browser, loggedIn: hasSession(file) };
+}
 
-  if (hasSession(file)) return { status: "ok", browser };
+export async function startYoutubeLogin(onStatus) {
+  const { browser, loggedIn } = await exportSessionCookies(cookiesPath(), (name) =>
+    onStatus(`Чтение cookies из ${name}…`),
+  );
+
+  if (loggedIn) return { status: "ok", browser };
 
   onStatus("Вход не найден, открываю YouTube в браузере…");
   spawn("xdg-open", [loginUrl], { detached: true, stdio: "ignore" }).unref();

@@ -8,3 +8,6 @@ dist
 binaries/
 electron/native/build/
 build-logs/
+tests/.auth/
+test-results/
+playwright-report/
